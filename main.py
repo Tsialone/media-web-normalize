@@ -12,6 +12,7 @@ if str(_SRC_DIR) not in sys.path:
 
 from transcodage import (  # noqa: E402
     CommandRunner,
+    CompatibilityMatrixReport,
     HealthReport,
     InspectionPipeline,
     InspectionResult,
@@ -48,6 +49,7 @@ class TranscodeCLI:
             "split": self._handle_split,
             "check": self._handle_check,
             "inspect": self._handle_inspect,
+            "check-web": self._handle_check_web,
         }
         return handlers[args.command](args)
 
@@ -144,6 +146,24 @@ class TranscodeCLI:
             help="Afficher le résultat complet au format JSON",
         )
 
+        check_web_parser = subparsers.add_parser(
+            "check-web",
+            parents=[logging_parent],
+            help="Évaluer la matrice de compatibilité Web (cases PASS/WARN/FAIL + score)",
+        )
+        self._add_segment_options(check_web_parser)
+        check_web_parser.add_argument(
+            "--lang",
+            default=None,
+            help="Langue audio cible à privilégier (ex: fra, eng)",
+        )
+        check_web_parser.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            help="Afficher la matrice de compatibilité au format JSON",
+        )
+
         return parser
 
     def _setup_logging(self, config: PipelineConfig) -> None:
@@ -175,6 +195,7 @@ class TranscodeCLI:
             segment_minutes=args.minutes,
             log_level=args.log_level,
             log_to_file=not args.no_log_file,
+            preferred_audio_lang=getattr(args, "lang", None),
         )
         part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
         return config, part_selection
@@ -225,20 +246,58 @@ class TranscodeCLI:
             )
 
     @staticmethod
-    def _serialize_inspection(result: InspectionResult) -> str:
+    def _print_compatibility_matrix(report: CompatibilityMatrixReport) -> None:
+        print(
+            f"  [Compatibilité Web] niveau={report.compatibility_level.value.upper()} "
+            f"| score={report.score_percent:.1f}% "
+            f"({report.passed_count}/{report.total_count} PASS, "
+            f"{report.warn_count} WARN, {report.failed_count} FAIL)"
+        )
+        for check in report.checks:
+            badge = check.status.value.upper()
+            line = (
+                f"    [{badge:<4}] ({check.category}) {check.label} : "
+                f"observé={check.actual_value} | attendu={check.expected_value}"
+            )
+            if check.reason:
+                line += f" -> {check.reason}"
+            print(line)
+
+    @staticmethod
+    def _serialize_inspection(
+        result: InspectionResult,
+        compatibility_reports: list[CompatibilityMatrixReport | None] | None = None,
+    ) -> str:
+        serialized_segments = []
+        for idx, item in enumerate(result.segments):
+            entry: dict[str, object] = {
+                "index": item.segment.index,
+                "path": str(item.segment.path),
+                "duration_seconds": item.segment.duration_seconds,
+                "is_temporary": item.segment.is_temporary,
+                "health": asdict(item.health),
+                "profile": asdict(item.profile) if item.profile is not None else None,
+            }
+            if compatibility_reports is not None:
+                compat = compatibility_reports[idx]
+                entry["compatibility"] = (
+                    {
+                        "level": compat.compatibility_level.value,
+                        "score_percent": compat.score_percent,
+                        "required_passed": compat.required_passed,
+                        "passed_count": compat.passed_count,
+                        "warn_count": compat.warn_count,
+                        "failed_count": compat.failed_count,
+                        "checks": [asdict(c) for c in compat.checks],
+                    }
+                    if compat is not None
+                    else None
+                )
+            serialized_segments.append(entry)
+
         payload = {
             "source_path": str(result.source_path),
-            "segments": [
-                {
-                    "index": item.segment.index,
-                    "path": str(item.segment.path),
-                    "duration_seconds": item.segment.duration_seconds,
-                    "is_temporary": item.segment.is_temporary,
-                    "health": asdict(item.health),
-                    "profile": asdict(item.profile) if item.profile is not None else None,
-                }
-                for item in result.segments
-            ],
+            "segments": serialized_segments,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
 
@@ -305,7 +364,12 @@ class TranscodeCLI:
         self._print_health_report(video.path.name, report)
         return 0 if report.is_healthy else 1
 
-    def _handle_inspect(self, args: argparse.Namespace) -> int:
+    def _run_inspection_flow(
+        self,
+        args: argparse.Namespace,
+        *,
+        evaluate_web: bool,
+    ) -> int:
         try:
             config, part_selection = self._parse_segment_config(args)
         except ValueError as exc:
@@ -328,12 +392,22 @@ class TranscodeCLI:
             print(f"Erreur : {exc}", file=sys.stderr)
             return 1
 
+        compat_reports: list[CompatibilityMatrixReport | None] | None = None
+        if evaluate_web:
+            compat_reports = [
+                item.segment.evaluate_compatibility(profile=item.profile)
+                if item.health.is_healthy and item.profile is not None
+                else None
+                for item in result.segments
+            ]
+
         if args.as_json:
-            print(self._serialize_inspection(result))
+            print(self._serialize_inspection(result, compatibility_reports=compat_reports))
         else:
-            print(f"Inspection complète : {result.source_path}")
+            title = "Évaluation compatibilité Web" if evaluate_web else "Inspection complète"
+            print(f"{title} : {result.source_path}")
             print(f"Segments analysés : {len(result.segments)}")
-            for item in result.segments:
+            for idx, item in enumerate(result.segments):
                 seg = item.segment
                 print(
                     f"\n--- Partie {seg.index + 1} (index {seg.index}) : "
@@ -342,9 +416,17 @@ class TranscodeCLI:
                 self._print_health_report(f"Partie {seg.index + 1}", item.health)
                 if item.profile is not None:
                     self._print_media_profile(item.profile)
+                if compat_reports is not None and compat_reports[idx] is not None:
+                    self._print_compatibility_matrix(compat_reports[idx])
 
         all_healthy = all(item.health.is_healthy for item in result.segments)
         return 0 if all_healthy else 1
+
+    def _handle_inspect(self, args: argparse.Namespace) -> int:
+        return self._run_inspection_flow(args, evaluate_web=False)
+
+    def _handle_check_web(self, args: argparse.Namespace) -> int:
+        return self._run_inspection_flow(args, evaluate_web=True)
 
 
 def main(argv: list[str] | None = None) -> int:

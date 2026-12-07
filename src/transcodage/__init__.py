@@ -1,10 +1,12 @@
 """Package principal du pipeline de normalisation vidéo web."""
 
-from transcodage.config import PipelineConfig
+from transcodage.config import PipelineConfig, WebCompatibilityCriteria
 from transcodage.domain import (
     AudioStreamInfo,
     BaseVideo,
     CommandTimeoutError,
+    CompatibilityLevel,
+    CompatibilityMatrixReport,
     ContainerInfo,
     CorruptedMediaError,
     HealthReport,
@@ -12,6 +14,9 @@ from transcodage.domain import (
     MediaProfile,
     MediaSplitError,
     PartSelection,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
     ResourceLimitError,
     SourceVideo,
     SubtitleCategory,
@@ -19,6 +24,7 @@ from transcodage.domain import (
     TranscodeError,
     VideoSegment,
     VideoStreamInfo,
+    WebCompatibilityEvaluator,
 )
 from transcodage.infrastructure import (
     CommandResult,
@@ -35,6 +41,8 @@ __all__ = [
     "CommandResult",
     "CommandRunner",
     "CommandTimeoutError",
+    "CompatibilityLevel",
+    "CompatibilityMatrixReport",
     "ContainerInfo",
     "CorruptedMediaError",
     "HealthReport",
@@ -46,6 +54,9 @@ __all__ = [
     "MediaSplitError",
     "PartSelection",
     "PipelineConfig",
+    "RequirementCheck",
+    "RequirementSeverity",
+    "RequirementStatus",
     "ResourceLimitError",
     "SourceVideo",
     "SubprocessMediaRunner",
@@ -54,5 +65,7 @@ __all__ = [
     "TranscodeError",
     "VideoSegment",
     "VideoStreamInfo",
+    "WebCompatibilityCriteria",
+    "WebCompatibilityEvaluator",
     "Workspace",
 ]

@@ -1,7 +1,8 @@
 # Guide d'Exécution (`run.md`)
 
-> **État actuel (Sprint 1 complet)** :
-> - **Disponible** : découpage (`split`), vérification de santé (`check` / `split --check`) et inspection complète (`inspect` = découpage + santé + extraction des points clés) via `main.py`.
+> **État actuel (Sprint 2-1 terminé)** :
+> - **Disponible** : découpage (`split`), vérification de santé (`check` / `split --check`), inspection complète (`inspect`) et matrice de compatibilité Web (`check-web` avec `--lang`) via `main.py`.
+> - **À venir (Sprints 2-2 à 2-4)** : moteur de décision (`REMUX` / `TRANSCODE_*`) et traitement MP4 final (`normalize`).
 
 ---
 
@@ -19,7 +20,27 @@ storage/inputs/ma_video.mp4
 
 ## 2. Commandes disponibles (`main.py`)
 
-### A. Inspection complète (`inspect`) *(recommandée)*
+### A. Évaluer la compatibilité Web (`check-web`) *(Sprint 2-1)*
+
+Affiche la matrice complète des critères Web (`PASS` / `WARN` / `FAIL`), le score global et le niveau (`FULL`, `PARTIAL`, `INCOMPATIBLE`) :
+
+```powershell
+python main.py check-web ma_video.mp4
+```
+
+Options utiles :
+- Privilégier une langue audio cible sur une vidéo multi-audio (ex. `fra`, `eng`) :
+  ```powershell
+  python main.py check-web ma_video.mkv --lang fra
+  ```
+- Combiner avec le découpage et exporter en JSON :
+  ```powershell
+  python main.py check-web ma_video.mkv --minutes 1 --parts "[1:2]" --lang fra --json --cleanup
+  ```
+
+---
+
+### B. Inspection complète (`inspect`)
 
 Enchaîne tout le flux du Sprint 1 : découpage si nécessaire, vérification de santé et extraction de toutes les caractéristiques (conteneur, vidéo, HDR/rotation/VFR, audio, sous-titres) :
 
@@ -43,7 +64,7 @@ Options utiles :
 
 ---
 
-### B. Vérifier uniquement la santé d'une vidéo (`check`)
+### C. Vérifier uniquement la santé d'une vidéo (`check`)
 
 ```powershell
 python main.py check ma_video.mp4
@@ -53,7 +74,7 @@ Vérifie : conteneur valide, flux vidéo réel (hors pochette), dimensions/duré
 
 ---
 
-### C. Découper uniquement une vidéo (`split`)
+### D. Découper uniquement une vidéo (`split`)
 
 ```powershell
 python main.py split ma_video.mp4 --minutes 1

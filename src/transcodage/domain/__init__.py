@@ -1,5 +1,13 @@
 """Modèles et entités du domaine vidéo."""
 
+from transcodage.domain.compatibility import (
+    CompatibilityLevel,
+    CompatibilityMatrixReport,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
+    WebCompatibilityEvaluator,
+)
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
     CorruptedMediaError,
@@ -24,6 +32,8 @@ __all__ = [
     "AudioStreamInfo",
     "BaseVideo",
     "CommandTimeoutError",
+    "CompatibilityLevel",
+    "CompatibilityMatrixReport",
     "ContainerInfo",
     "CorruptedMediaError",
     "HealthReport",
@@ -31,6 +41,9 @@ __all__ = [
     "MediaProfile",
     "MediaSplitError",
     "PartSelection",
+    "RequirementCheck",
+    "RequirementSeverity",
+    "RequirementStatus",
     "ResourceLimitError",
     "SourceVideo",
     "SubtitleCategory",
@@ -38,4 +51,5 @@ __all__ = [
     "TranscodeError",
     "VideoSegment",
     "VideoStreamInfo",
+    "WebCompatibilityEvaluator",
 ]

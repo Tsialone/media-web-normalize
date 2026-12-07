@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain._profile_parser import MediaProfileParser
+from transcodage.domain.compatibility import CompatibilityMatrixReport, WebCompatibilityEvaluator
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
     InvalidMediaError,
@@ -441,6 +442,18 @@ class BaseVideo:
             profile.container.has_faststart,
         )
         return profile
+
+    def evaluate_compatibility(
+        self,
+        profile: MediaProfile | None = None,
+    ) -> CompatibilityMatrixReport:
+        """Évalue la vidéo face à la matrice WebCompatibilityCriteria."""
+        resolved_profile = profile if profile is not None else self.extract_profile()
+        evaluator = WebCompatibilityEvaluator(
+            criteria=self._config.web_criteria,
+            preferred_audio_lang=self._config.preferred_audio_lang,
+        )
+        return evaluator.evaluate(resolved_profile, source_path=self._path)
 
 
 class VideoSegment(BaseVideo):

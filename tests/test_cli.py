@@ -148,6 +148,73 @@ class TranscodeCLITests(unittest.TestCase):
         self.assertIsNotNone(result.segments[0].profile)
         self.assertFalse((self.root / "segments" / "pipe-test").exists())
 
+    def test_cli_check_web_human_and_json_with_lang(self) -> None:
+        multi_mkv = self.root / "movie.mkv"
+        multi_mkv.write_bytes(b"mkv-bytes")
+        mkv_probe = CommandResult(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "format": {"format_name": "matroska,webm", "duration": "25.0"},
+                    "streams": [
+                        {
+                            "index": 0,
+                            "codec_type": "video",
+                            "codec_name": "hevc",
+                            "width": 1920,
+                            "height": 1080,
+                            "pix_fmt": "yuv420p10le",
+                            "r_frame_rate": "24/1",
+                            "avg_frame_rate": "24/1",
+                            "duration": "25.0",
+                        },
+                        {
+                            "index": 1,
+                            "codec_type": "audio",
+                            "codec_name": "ac3",
+                            "sample_rate": "48000",
+                            "channels": 6,
+                            "tags": {"language": "eng"},
+                        },
+                        {
+                            "index": 2,
+                            "codec_type": "audio",
+                            "codec_name": "aac",
+                            "sample_rate": "48000",
+                            "channels": 2,
+                            "tags": {"language": "fra"},
+                        },
+                    ],
+                }
+            ),
+            stderr="",
+        )
+        cli = TranscodeCLI(
+            runner=FakeCLIRunner({str(multi_mkv): mkv_probe}),
+            configure_logging=False,
+        )
+
+        stdout_human = io.StringIO()
+        with redirect_stdout(stdout_human):
+            code_human = cli.run(["check-web", str(multi_mkv), "--lang", "fra"])
+
+        self.assertEqual(code_human, 0)
+        human_out = stdout_human.getvalue()
+        self.assertIn("[Compatibilité Web] niveau=INCOMPATIBLE", human_out)
+        self.assertIn("[FAIL]", human_out)
+
+        stdout_json = io.StringIO()
+        with redirect_stdout(stdout_json):
+            code_json = cli.run(["check-web", str(multi_mkv), "--lang", "fra", "--json"])
+
+        self.assertEqual(code_json, 0)
+        parsed = json.loads(stdout_json.getvalue())
+        compat = parsed["segments"][0]["compatibility"]
+        self.assertEqual(compat["level"], "incompatible")
+        self.assertGreater(compat["failed_count"], 0)
+        lang_check = next(c for c in compat["checks"] if c["key"] == "audio.preferred_lang")
+        self.assertEqual(lang_check["status"], "pass")
+
 
 if __name__ == "__main__":
     unittest.main()
