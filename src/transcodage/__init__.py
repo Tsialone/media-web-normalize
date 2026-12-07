@@ -20,7 +20,13 @@ from transcodage.domain import (
     VideoSegment,
     VideoStreamInfo,
 )
-from transcodage.infrastructure import CommandResult, CommandRunner, SubprocessMediaRunner, Workspace
+from transcodage.infrastructure import (
+    CommandResult,
+    CommandRunner,
+    LoggingConfigurator,
+    SubprocessMediaRunner,
+    Workspace,
+)
 from transcodage.pipeline import InspectionPipeline, InspectionResult
 
 __all__ = [
@@ -35,6 +41,7 @@ __all__ = [
     "InspectionPipeline",
     "InspectionResult",
     "InvalidMediaError",
+    "LoggingConfigurator",
     "MediaProfile",
     "MediaSplitError",
     "PartSelection",
