@@ -1,8 +1,8 @@
 # Guide d'Exécution (`run.md`)
 
-> **État actuel (Sprint 2-1 terminé)** :
-> - **Disponible** : découpage (`split`), vérification de santé (`check` / `split --check`), inspection complète (`inspect`) et matrice de compatibilité Web (`check-web` avec `--lang`) via `main.py`.
-> - **À venir (Sprints 2-2 à 2-4)** : moteur de décision (`REMUX` / `TRANSCODE_*`) et traitement MP4 final (`normalize`).
+> **État actuel (Sprint 2-2 terminé)** :
+> - **Disponible** : découpage (`split`), vérification de santé (`check` / `split --check`), inspection complète (`inspect`), matrice de compatibilité Web et **décision de normalisation** (`check-web` avec `--lang`) via `main.py`.
+> - **À venir (Sprints 2-3 et 2-4)** : traitement FFmpeg effectif (`normalize`) vers `storage/outputs/`.
 
 ---
 
@@ -20,9 +20,9 @@ storage/inputs/ma_video.mp4
 
 ## 2. Commandes disponibles (`main.py`)
 
-### A. Évaluer la compatibilité Web (`check-web`) *(Sprint 2-1)*
+### A. Évaluer la compatibilité Web et la décision (`check-web`) *(Sprint 2-1 / 2-2)*
 
-Affiche la matrice complète des critères Web (`PASS` / `WARN` / `FAIL`), le score global et le niveau (`FULL`, `PARTIAL`, `INCOMPATIBLE`) :
+Affiche la matrice complète des critères Web (`PASS` / `WARN` / `FAIL`), le score global, le niveau (`FULL`, `PARTIAL`, `INCOMPATIBLE`) et la **décision recommandée** (`COPY_AS_IS`, `REMUX`, `TRANSCODE_AUDIO`, `TRANSCODE_VIDEO`, `TRANSCODE_FULL`, `REJECT`) :
 
 ```powershell
 python main.py check-web ma_video.mp4

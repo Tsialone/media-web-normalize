@@ -8,6 +8,13 @@ from transcodage.domain.compatibility import (
     RequirementStatus,
     WebCompatibilityEvaluator,
 )
+from transcodage.domain.decision import (
+    AudioTransform,
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    VideoTransform,
+)
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
     CorruptedMediaError,
@@ -30,6 +37,7 @@ from transcodage.domain.video import BaseVideo, SourceVideo, VideoSegment
 
 __all__ = [
     "AudioStreamInfo",
+    "AudioTransform",
     "BaseVideo",
     "CommandTimeoutError",
     "CompatibilityLevel",
@@ -40,6 +48,9 @@ __all__ = [
     "InvalidMediaError",
     "MediaProfile",
     "MediaSplitError",
+    "NormalizationAction",
+    "NormalizationPlan",
+    "NormalizationPlanner",
     "PartSelection",
     "RequirementCheck",
     "RequirementSeverity",
@@ -51,5 +62,6 @@ __all__ = [
     "TranscodeError",
     "VideoSegment",
     "VideoStreamInfo",
+    "VideoTransform",
     "WebCompatibilityEvaluator",
 ]

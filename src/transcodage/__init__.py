@@ -3,6 +3,7 @@
 from transcodage.config import PipelineConfig, WebCompatibilityCriteria
 from transcodage.domain import (
     AudioStreamInfo,
+    AudioTransform,
     BaseVideo,
     CommandTimeoutError,
     CompatibilityLevel,
@@ -13,6 +14,9 @@ from transcodage.domain import (
     InvalidMediaError,
     MediaProfile,
     MediaSplitError,
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
     PartSelection,
     RequirementCheck,
     RequirementSeverity,
@@ -24,6 +28,7 @@ from transcodage.domain import (
     TranscodeError,
     VideoSegment,
     VideoStreamInfo,
+    VideoTransform,
     WebCompatibilityEvaluator,
 )
 from transcodage.infrastructure import (
@@ -37,6 +42,7 @@ from transcodage.pipeline import InspectionPipeline, InspectionResult
 
 __all__ = [
     "AudioStreamInfo",
+    "AudioTransform",
     "BaseVideo",
     "CommandResult",
     "CommandRunner",
@@ -52,6 +58,9 @@ __all__ = [
     "LoggingConfigurator",
     "MediaProfile",
     "MediaSplitError",
+    "NormalizationAction",
+    "NormalizationPlan",
+    "NormalizationPlanner",
     "PartSelection",
     "PipelineConfig",
     "RequirementCheck",
@@ -65,6 +74,7 @@ __all__ = [
     "TranscodeError",
     "VideoSegment",
     "VideoStreamInfo",
+    "VideoTransform",
     "WebCompatibilityCriteria",
     "WebCompatibilityEvaluator",
     "Workspace",

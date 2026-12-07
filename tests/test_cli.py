@@ -202,6 +202,7 @@ class TranscodeCLITests(unittest.TestCase):
         human_out = stdout_human.getvalue()
         self.assertIn("[Compatibilité Web] niveau=INCOMPATIBLE", human_out)
         self.assertIn("[FAIL]", human_out)
+        self.assertIn("[Décision] action=TRANSCODE_VIDEO", human_out)
 
         stdout_json = io.StringIO()
         with redirect_stdout(stdout_json):
@@ -214,6 +215,9 @@ class TranscodeCLITests(unittest.TestCase):
         self.assertGreater(compat["failed_count"], 0)
         lang_check = next(c for c in compat["checks"] if c["key"] == "audio.preferred_lang")
         self.assertEqual(lang_check["status"], "pass")
+        decision = parsed["segments"][0]["decision"]
+        self.assertEqual(decision["action"], "transcode_video")
+        self.assertEqual(decision["selected_audio_language"], "fra")
 
 
 if __name__ == "__main__":

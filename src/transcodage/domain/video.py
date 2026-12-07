@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain._profile_parser import MediaProfileParser
 from transcodage.domain.compatibility import CompatibilityMatrixReport, WebCompatibilityEvaluator
+from transcodage.domain.decision import NormalizationPlan, NormalizationPlanner
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
     InvalidMediaError,
@@ -454,6 +455,33 @@ class BaseVideo:
             preferred_audio_lang=self._config.preferred_audio_lang,
         )
         return evaluator.evaluate(resolved_profile, source_path=self._path)
+
+    def plan_normalization(
+        self,
+        health: HealthReport | None = None,
+        profile: MediaProfile | None = None,
+        matrix: CompatibilityMatrixReport | None = None,
+    ) -> NormalizationPlan:
+        """Détermine la décision et les transformations exactes pour normaliser la vidéo."""
+        resolved_health = health if health is not None else self.check_health()
+        resolved_profile = profile
+        resolved_matrix = matrix
+
+        if resolved_health.is_healthy:
+            if resolved_profile is None:
+                resolved_profile = self.extract_profile()
+            if resolved_matrix is None:
+                resolved_matrix = self.evaluate_compatibility(profile=resolved_profile)
+
+        planner = NormalizationPlanner(
+            criteria=self._config.web_criteria,
+            preferred_audio_lang=self._config.preferred_audio_lang,
+        )
+        return planner.plan(
+            health=resolved_health,
+            profile=resolved_profile,
+            matrix=resolved_matrix,
+        )
 
 
 class VideoSegment(BaseVideo):

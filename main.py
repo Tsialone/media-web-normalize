@@ -18,6 +18,7 @@ from transcodage import (  # noqa: E402
     InspectionResult,
     LoggingConfigurator,
     MediaProfile,
+    NormalizationPlan,
     PartSelection,
     PipelineConfig,
     SourceVideo,
@@ -264,9 +265,22 @@ class TranscodeCLI:
             print(line)
 
     @staticmethod
+    def _print_normalization_plan(plan: NormalizationPlan) -> None:
+        v_transforms = [t.value for t in plan.video_transforms] or ["aucune"]
+        a_transforms = [t.value for t in plan.audio_transforms] or ["aucune"]
+        print(
+            f"  [Décision] action={plan.action.value.upper()} "
+            f"| vidéo={','.join(v_transforms)} | audio={','.join(a_transforms)} "
+            f"| faststart={'oui' if plan.apply_faststart else 'non'}"
+        )
+        for reason in plan.reasons:
+            print(f"    -> {reason}")
+
+    @staticmethod
     def _serialize_inspection(
         result: InspectionResult,
         compatibility_reports: list[CompatibilityMatrixReport | None] | None = None,
+        decision_plans: list[NormalizationPlan | None] | None = None,
     ) -> str:
         serialized_segments = []
         for idx, item in enumerate(result.segments):
@@ -293,6 +307,9 @@ class TranscodeCLI:
                     if compat is not None
                     else None
                 )
+            if decision_plans is not None:
+                plan = decision_plans[idx]
+                entry["decision"] = asdict(plan) if plan is not None else None
             serialized_segments.append(entry)
 
         payload = {
@@ -393,16 +410,33 @@ class TranscodeCLI:
             return 1
 
         compat_reports: list[CompatibilityMatrixReport | None] | None = None
+        decision_plans: list[NormalizationPlan | None] | None = None
         if evaluate_web:
-            compat_reports = [
-                item.segment.evaluate_compatibility(profile=item.profile)
-                if item.health.is_healthy and item.profile is not None
-                else None
-                for item in result.segments
-            ]
+            compat_reports = []
+            decision_plans = []
+            for item in result.segments:
+                compat = (
+                    item.segment.evaluate_compatibility(profile=item.profile)
+                    if item.health.is_healthy and item.profile is not None
+                    else None
+                )
+                compat_reports.append(compat)
+                decision_plans.append(
+                    item.segment.plan_normalization(
+                        health=item.health,
+                        profile=item.profile,
+                        matrix=compat,
+                    )
+                )
 
         if args.as_json:
-            print(self._serialize_inspection(result, compatibility_reports=compat_reports))
+            print(
+                self._serialize_inspection(
+                    result,
+                    compatibility_reports=compat_reports,
+                    decision_plans=decision_plans,
+                )
+            )
         else:
             title = "Évaluation compatibilité Web" if evaluate_web else "Inspection complète"
             print(f"{title} : {result.source_path}")
@@ -418,6 +452,8 @@ class TranscodeCLI:
                     self._print_media_profile(item.profile)
                 if compat_reports is not None and compat_reports[idx] is not None:
                     self._print_compatibility_matrix(compat_reports[idx])
+                if decision_plans is not None and decision_plans[idx] is not None:
+                    self._print_normalization_plan(decision_plans[idx])
 
         all_healthy = all(item.health.is_healthy for item in result.segments)
         return 0 if all_healthy else 1

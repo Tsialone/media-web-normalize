@@ -30,21 +30,21 @@
 
 ## 2-2. Moteur de décision (`NormalizationPlan` / `NormalizationDecision`)
 
-- [ ] **Définir les décisions possibles (`NormalizationAction`)**
-  - [ ] `REJECT` (vidéo non saine selon `HealthReport`).
-  - [ ] `COPY_AS_IS` (100 % compatible Web, aucune modification nécessaire).
-  - [ ] `REMUX` (flux vidéo & audio conformes, mais conteneur/faststart/métadonnées/flux annexes à corriger en `-c copy`).
-  - [ ] `TRANSCODE_AUDIO` (vidéo conforme en `-c:v copy`, audio à normaliser en AAC).
-  - [ ] `TRANSCODE_VIDEO` (audio conforme en `-c:a copy`, vidéo à ré-encoder avec les filtres nécessaires).
-  - [ ] `TRANSCODE_FULL` (vidéo + audio à ré-encoder).
-- [ ] **Créer `NormalizationPlan` & `NormalizationPlanner`**
-  - [ ] Transformer `HealthReport` + `MediaProfile` + `CompatibilityMatrixReport` en un plan concret et traçable :
+- [x] **Définir les décisions possibles (`NormalizationAction`)**
+  - [x] `REJECT` (vidéo non saine selon `HealthReport`).
+  - [x] `COPY_AS_IS` (100 % compatible Web, aucune modification nécessaire).
+  - [x] `REMUX` (flux vidéo & audio conformes, mais conteneur/faststart/métadonnées/flux annexes à corriger en `-c copy`).
+  - [x] `TRANSCODE_AUDIO` (vidéo conforme en `-c:v copy`, audio à normaliser en AAC).
+  - [x] `TRANSCODE_VIDEO` (audio conforme en `-c:a copy`, vidéo à ré-encoder avec les filtres nécessaires).
+  - [x] `TRANSCODE_FULL` (vidéo + audio à ré-encoder).
+- [x] **Créer `NormalizationPlan` & `NormalizationPlanner`**
+  - [x] Transformer `HealthReport` + `MediaProfile` + `CompatibilityMatrixReport` en un plan concret et traçable :
     - Action retenue + justification liée aux cases `FAIL`/`WARN` de la matrice.
     - Liste exacte des transformations vidéo activées (`autorotate`, `downscale_1080p`, `even_dimensions`, `square_sar`, `cfr_cap_30fps`, `hdr_tonemap_to_sdr`, `alpha_composite`, `yuv420p_bt709`).
     - Transformations audio activées (`aac_encode`, `downmix_stereo`, `resample_48k`, `mute_an`, sélection piste via `--lang` / piste par défaut).
     - Traitement métadonnées / sous-titres (`strip_metadata`, exclusion des flux parasites et sous-titres non web).
-- [ ] **Tests unitaires du moteur de décision**
-  - [ ] Vérifier chaque branche (`REJECT`, `COPY_AS_IS`, `REMUX`, `TRANSCODE_AUDIO`, `TRANSCODE_VIDEO`, `TRANSCODE_FULL`) et l'activation exacte des filtres.
+- [x] **Tests unitaires du moteur de décision**
+  - [x] Vérifier chaque branche (`REJECT`, `COPY_AS_IS`, `REMUX`, `TRANSCODE_AUDIO`, `TRANSCODE_VIDEO`, `TRANSCODE_FULL`) et l'activation exacte des filtres.
 
 ---
 
