@@ -880,6 +880,8 @@ class SourceVideo(BaseVideo):
             "-i",
             str(self._path),
             *map_args,
+            "-map_chapters",
+            "-1",
             "-c",
             "copy",
             "-f",

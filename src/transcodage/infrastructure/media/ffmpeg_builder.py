@@ -306,7 +306,7 @@ class FFmpegCommandBuilder:
         if AudioTransform.MUTE_AN not in audio_transforms and plan.selected_audio_index is not None:
             args.extend(["-map", f"0:{plan.selected_audio_index}"])
 
-        args.extend(["-sn", "-dn"])
+        args.extend(["-sn", "-dn", "-map_chapters", "-1"])
 
         if plan.requires_video_encode:
             target_fps = self.compute_target_fps(profile)
@@ -389,6 +389,8 @@ class FFmpegCommandBuilder:
             str(concat_list_path),
             "-c",
             "copy",
+            "-map_chapters",
+            "-1",
             "-movflags",
             "+faststart",
             str(output_path),

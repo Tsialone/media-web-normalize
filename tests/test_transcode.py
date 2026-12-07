@@ -118,6 +118,8 @@ class FFmpegCommandBuilderUnitTests(unittest.TestCase):
         self.assertEqual(args[args.index("-c:a") + 1], "copy")
         self.assertIn("-sn", args)
         self.assertIn("-dn", args)
+        self.assertIn("-map_chapters", args)
+        self.assertEqual(args[args.index("-map_chapters") + 1], "-1")
         self.assertIn("-map_metadata", args)
         self.assertIn("+faststart", args)
 
@@ -496,6 +498,67 @@ class NormalizationIntegrationTests(unittest.TestCase):
         result = NormalizationPipeline(gpu_cfg, self.runner).normalize(src_mkv)
         self.assertTrue(result.output_health.is_healthy)
         self.assertEqual(result.output_compatibility.compatibility_level, CompatibilityLevel.FULL)
+
+    def test_integration_mkv_with_chapters_produces_healthy_mp4_without_qt_chapter_error(self) -> None:
+        meta = self.root / "chapters.txt"
+        meta.write_text(
+            ";FFMETADATA1\n"
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n"
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Main\n",
+            encoding="utf-8",
+        )
+        src_mkv = self.root / "chaptered_movie.mkv"
+        self._run_ok(
+            [
+                "-hide_banner",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=320x240:rate=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-i",
+                str(meta),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-map_chapters",
+                "2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-preset",
+                "ultrafast",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-color_range",
+                "tv",
+                "-c:a",
+                "ac3",
+                str(src_mkv),
+            ]
+        )
+
+        config = PipelineConfig(
+            default_output_dir=self.root / "outputs",
+            ffmpeg_preset="ultrafast",
+        )
+        result = NormalizationPipeline(config, self.runner).normalize(src_mkv)
+        self.assertEqual(result.action, NormalizationAction.TRANSCODE_AUDIO)
+        self.assertTrue(result.output_health.is_healthy)
+        self.assertEqual(result.output_health.errors, ())
+        self.assertTrue(result.output_compatibility.required_passed)
 
 
 if __name__ == "__main__":
