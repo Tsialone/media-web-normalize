@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import re
 import shutil
@@ -10,6 +11,7 @@ import uuid
 if TYPE_CHECKING:
     from transcodage.config.settings import PipelineConfig
 
+logger = logging.getLogger(__name__)
 _UNSAFE_FOLDER_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -54,6 +56,7 @@ class Workspace:
     def prepare(self) -> Path:
         """Crée le répertoire temporaire du job sur le disque."""
         self._job_dir.mkdir(parents=True, exist_ok=True)
+        logger.debug("Prepared workspace directory: %s", self._job_dir)
         return self._job_dir
 
     def segment_pattern(self, extension: str = ".mp4") -> Path:
@@ -69,6 +72,7 @@ class Workspace:
         """Supprime le répertoire temporaire et tout son contenu."""
         if self._job_dir.exists():
             shutil.rmtree(self._job_dir)
+            logger.debug("Cleaned up workspace directory: %s", self._job_dir)
 
     def __enter__(self) -> Workspace:
         self.prepare()

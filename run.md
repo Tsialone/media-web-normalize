@@ -79,7 +79,25 @@ Options utiles :
 
 ---
 
-## 3. Lancer tous les tests du projet
+## 3. Logs
+
+À chaque exécution de `main.py`, les logs sont enregistrés dans :
+- **Fichier rotatif** : **`storage/logs/transcodage.log`** *(5 Mo max par fichier, 3 sauvegardes)*.
+- **Console** : sur `stderr` (la sortie JSON `--json` sur `stdout` reste propre).
+
+Options communes à toutes les commandes (`inspect`, `check`, `split`) :
+- Changer le niveau (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) :
+  ```powershell
+  python main.py inspect ma_video.mp4 --log-level DEBUG
+  ```
+- Désactiver l'écriture dans le fichier de log :
+  ```powershell
+  python main.py check ma_video.mp4 --no-log-file
+  ```
+
+---
+
+## 4. Lancer tous les tests du projet
 
 ```powershell
 python -m unittest discover -s tests -v

@@ -15,6 +15,7 @@ from transcodage import (  # noqa: E402
     HealthReport,
     InspectionPipeline,
     InspectionResult,
+    LoggingConfigurator,
     MediaProfile,
     PartSelection,
     PipelineConfig,
@@ -24,12 +25,19 @@ from transcodage import (  # noqa: E402
     Workspace,
 )
 
+_LOG_LEVEL_CHOICES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
 
 class TranscodeCLI:
     """Interface ligne de commande modulaire pour piloter les actions vidéo."""
 
-    def __init__(self, runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        runner: CommandRunner | None = None,
+        configure_logging: bool = True,
+    ) -> None:
         self._custom_runner = runner
+        self._configure_logging = configure_logging
 
     def run(self, argv: list[str] | None = None) -> int:
         """Point d'entrée principal de la CLI."""
@@ -42,6 +50,22 @@ class TranscodeCLI:
             "inspect": self._handle_inspect,
         }
         return handlers[args.command](args)
+
+    @staticmethod
+    def _build_logging_parent() -> argparse.ArgumentParser:
+        parent = argparse.ArgumentParser(add_help=False)
+        parent.add_argument(
+            "--log-level",
+            choices=_LOG_LEVEL_CHOICES,
+            default=PipelineConfig().log_level,
+            help="Niveau de verbosité des logs (défaut: INFO)",
+        )
+        parent.add_argument(
+            "--no-log-file",
+            action="store_true",
+            help="Désactiver l'écriture des logs dans storage/logs/transcodage.log",
+        )
+        return parent
 
     @staticmethod
     def _add_segment_options(subparser: argparse.ArgumentParser) -> None:
@@ -72,6 +96,7 @@ class TranscodeCLI:
         )
 
     def _build_parser(self) -> argparse.ArgumentParser:
+        logging_parent = self._build_logging_parent()
         parser = argparse.ArgumentParser(
             prog="main.py",
             description="Outil CLI de normalisation et d'analyse vidéo.",
@@ -80,6 +105,7 @@ class TranscodeCLI:
 
         split_parser = subparsers.add_parser(
             "split",
+            parents=[logging_parent],
             help="Découper une vidéo en segments de X minutes",
         )
         self._add_segment_options(split_parser)
@@ -91,6 +117,7 @@ class TranscodeCLI:
 
         check_parser = subparsers.add_parser(
             "check",
+            parents=[logging_parent],
             help="Vérifier la santé d'une vidéo ou d'un segment",
         )
         check_parser.add_argument(
@@ -106,6 +133,7 @@ class TranscodeCLI:
 
         inspect_parser = subparsers.add_parser(
             "inspect",
+            parents=[logging_parent],
             help="Exécuter le pipeline complet (split + santé + extraction des points clés)",
         )
         self._add_segment_options(inspect_parser)
@@ -117,6 +145,10 @@ class TranscodeCLI:
         )
 
         return parser
+
+    def _setup_logging(self, config: PipelineConfig) -> None:
+        if self._configure_logging:
+            LoggingConfigurator.configure(config)
 
     def _create_runner(self, config: PipelineConfig) -> CommandRunner:
         if self._custom_runner is not None:
@@ -139,7 +171,11 @@ class TranscodeCLI:
 
     @staticmethod
     def _parse_segment_config(args: argparse.Namespace) -> tuple[PipelineConfig, PartSelection | None]:
-        config = PipelineConfig(segment_minutes=args.minutes)
+        config = PipelineConfig(
+            segment_minutes=args.minutes,
+            log_level=args.log_level,
+            log_to_file=not args.no_log_file,
+        )
         part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
         return config, part_selection
 
@@ -213,6 +249,7 @@ class TranscodeCLI:
             print(f"Erreur de paramètre : {exc}", file=sys.stderr)
             return 1
 
+        self._setup_logging(config)
         input_path = self._resolve_input_path(args.video, config)
         runner = self._create_runner(config)
         workspace = Workspace.for_video(config, input_path, job_id=args.job_id)
@@ -253,7 +290,12 @@ class TranscodeCLI:
             print("Erreur de paramètre : timeout must be strictly positive", file=sys.stderr)
             return 1
 
-        config = PipelineConfig(health_timeout_seconds=args.timeout)
+        config = PipelineConfig(
+            health_timeout_seconds=args.timeout,
+            log_level=args.log_level,
+            log_to_file=not args.no_log_file,
+        )
+        self._setup_logging(config)
         input_path = self._resolve_input_path(args.video, config)
         runner = self._create_runner(config)
         video = SourceVideo(path=input_path, config=config, runner=runner)
@@ -270,6 +312,7 @@ class TranscodeCLI:
             print(f"Erreur de paramètre : {exc}", file=sys.stderr)
             return 1
 
+        self._setup_logging(config)
         input_path = self._resolve_input_path(args.video, config)
         runner = self._create_runner(config)
         pipeline = InspectionPipeline(config=config, runner=runner)
@@ -305,7 +348,10 @@ class TranscodeCLI:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return TranscodeCLI().run(argv)
+    try:
+        return TranscodeCLI().run(argv)
+    finally:
+        LoggingConfigurator.reset()
 
 
 if __name__ == "__main__":

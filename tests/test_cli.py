@@ -77,7 +77,10 @@ class TranscodeCLITests(unittest.TestCase):
         )
 
     def test_cli_check_command_healthy_and_unhealthy(self) -> None:
-        healthy_cli = TranscodeCLI(runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}))
+        healthy_cli = TranscodeCLI(
+            runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}),
+            configure_logging=False,
+        )
         stdout = io.StringIO()
         with redirect_stdout(stdout):
             exit_code = healthy_cli.run(["check", str(self.video_path)])
@@ -86,7 +89,8 @@ class TranscodeCLITests(unittest.TestCase):
         self.assertIn("SAINE", stdout.getvalue())
 
         unhealthy_cli = TranscodeCLI(
-            runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}, ffmpeg_returncode=1)
+            runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}, ffmpeg_returncode=1),
+            configure_logging=False,
         )
         stdout_bad = io.StringIO()
         with redirect_stdout(stdout_bad):
@@ -96,7 +100,10 @@ class TranscodeCLITests(unittest.TestCase):
         self.assertIn("NON SAINE", stdout_bad.getvalue())
 
     def test_cli_split_with_check_flag(self) -> None:
-        cli = TranscodeCLI(runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}))
+        cli = TranscodeCLI(
+            runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}),
+            configure_logging=False,
+        )
         stdout = io.StringIO()
         with redirect_stdout(stdout):
             exit_code = cli.run(["split", str(self.video_path), "--minutes", "1", "--check"])
@@ -107,7 +114,10 @@ class TranscodeCLITests(unittest.TestCase):
         self.assertIn("[Santé - Partie 1] SAINE", output)
 
     def test_cli_inspect_human_and_json_and_pipeline(self) -> None:
-        cli = TranscodeCLI(runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}))
+        cli = TranscodeCLI(
+            runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}),
+            configure_logging=False,
+        )
 
         stdout_human = io.StringIO()
         with redirect_stdout(stdout_human):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,6 +19,8 @@ from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
 if TYPE_CHECKING:
     from transcodage.infrastructure.runner import CommandRunner
     from transcodage.infrastructure.workspace import Workspace
+
+logger = logging.getLogger(__name__)
 
 _NON_COPY_SEGMENTABLE_FORMATS = frozenset({
     "gif",
@@ -271,8 +274,25 @@ class BaseVideo:
             unique_errors.append(f"ffmpeg decode check failed with exit code {result.returncode}")
         return len(error_lines), unique_errors
 
+    def _finalize_health_report(self, report: HealthReport) -> HealthReport:
+        if report.is_healthy:
+            logger.info(
+                "Health check PASSED for '%s' (warnings=%d)",
+                self._path,
+                len(report.warnings),
+            )
+        else:
+            logger.warning(
+                "Health check FAILED for '%s' (decode_errors=%d, errors=%s)",
+                self._path,
+                report.decode_errors_count,
+                list(report.errors),
+            )
+        return report
+
     def check_health(self) -> HealthReport:
         """Vérifie l'intégrité, la présence d'un flux vidéo et la décodabilité."""
+        logger.info("Starting health check for '%s'", self._path)
         errors: list[str] = []
         warnings: list[str] = []
 
@@ -280,54 +300,66 @@ class BaseVideo:
             self._validate_file_constraints()
             probe_data = self._probe_json()
         except (InvalidMediaError, ResourceLimitError, CommandTimeoutError) as exc:
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=False,
-                decode_errors_count=0,
-                errors=(str(exc),),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=False,
+                    decode_errors_count=0,
+                    errors=(str(exc),),
+                )
             )
 
         streams = probe_data.get("streams") or []
         if not isinstance(streams, list):
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=False,
-                errors=(f"Invalid streams list in ffprobe output for '{self._path}'",),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=False,
+                    errors=(f"Invalid streams list in ffprobe output for '{self._path}'",),
+                )
             )
 
         try:
             primary_video = self._find_primary_video_stream(streams)
         except InvalidMediaError as exc:
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=False,
-                errors=(str(exc),),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=False,
+                    errors=(str(exc),),
+                )
             )
 
         format_name = str((probe_data.get("format") or {}).get("format_name") or "")
         if self._is_static_image(format_name, primary_video):
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=False,
-                errors=(f"Static image format '{format_name}' is not a valid video",),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=False,
+                    errors=(f"Static image format '{format_name}' is not a valid video",),
+                )
             )
 
         video_index = primary_video.get("index")
         if video_index is None:
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=False,
-                errors=("Primary video stream is missing stream index",),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=False,
+                    errors=("Primary video stream is missing stream index",),
+                )
             )
 
         try:
             duration = self._extract_duration_seconds(probe_data, primary_video)
         except (InvalidMediaError, ResourceLimitError) as exc:
             errors.append(str(exc))
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=True,
-                errors=tuple(errors),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=True,
+                    errors=tuple(errors),
+                )
             )
 
         coherence_errors, coherence_warnings = self._check_stream_coherence(
@@ -339,35 +371,42 @@ class BaseVideo:
         warnings.extend(coherence_warnings)
 
         if errors:
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=True,
-                errors=tuple(errors),
-                warnings=tuple(warnings),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=True,
+                    errors=tuple(errors),
+                    warnings=tuple(warnings),
+                )
             )
 
         try:
             decode_errors_count, decode_errors = self._run_decode_integrity_check(int(video_index))
         except CommandTimeoutError as exc:
-            return HealthReport(
-                is_healthy=False,
-                has_video_stream=True,
-                decode_errors_count=1,
-                errors=(str(exc),),
-                warnings=tuple(warnings),
+            return self._finalize_health_report(
+                HealthReport(
+                    is_healthy=False,
+                    has_video_stream=True,
+                    decode_errors_count=1,
+                    errors=(str(exc),),
+                    warnings=tuple(warnings),
+                )
             )
 
         errors.extend(decode_errors)
-        return HealthReport(
-            is_healthy=len(errors) == 0 and decode_errors_count == 0,
-            has_video_stream=True,
-            decode_errors_count=decode_errors_count,
-            errors=tuple(errors),
-            warnings=tuple(warnings),
+        return self._finalize_health_report(
+            HealthReport(
+                is_healthy=len(errors) == 0 and decode_errors_count == 0,
+                has_video_stream=True,
+                decode_errors_count=decode_errors_count,
+                errors=tuple(errors),
+                warnings=tuple(warnings),
+            )
         )
 
     def extract_profile(self) -> MediaProfile:
         """Extrait les points clés du conteneur et des flux pour la normalisation."""
+        logger.info("Extracting media profile for '%s'", self._path)
         self._validate_file_constraints()
         probe_data = self._probe_json()
 
@@ -380,12 +419,28 @@ class BaseVideo:
             raise InvalidMediaError("Primary video stream is missing stream index")
 
         duration = self._extract_duration_seconds(probe_data, primary_video)
-        return MediaProfileParser(self._path).parse(
+        profile = MediaProfileParser(self._path).parse(
             probe_data=probe_data,
             primary_video_stream=primary_video,
             duration_seconds=duration,
             fallback_size_bytes=self.size_bytes,
         )
+        logger.info(
+            "Extracted profile for '%s': format=%s video=%s %dx%d@%.2ffps(%s) "
+            "hdr=%s audio=%d subs=%d faststart=%s",
+            self._path,
+            profile.container.format_name,
+            profile.video.codec_name,
+            profile.video.width,
+            profile.video.height,
+            profile.video.fps,
+            "VFR" if profile.video.is_vfr else "CFR",
+            profile.video.is_hdr,
+            len(profile.audio_streams),
+            len(profile.subtitle_streams),
+            profile.container.has_faststart,
+        )
+        return profile
 
 
 class VideoSegment(BaseVideo):
@@ -514,6 +569,12 @@ class SourceVideo(BaseVideo):
         parts: PartSelection | None = None,
     ) -> list[VideoSegment]:
         """Découpe la vidéo en segments de X minutes et conserve les parties demandées."""
+        logger.info(
+            "Starting split for '%s' (segment_minutes=%d, parts=%s)",
+            self._path,
+            self._config.segment_minutes,
+            parts.raw_spec if parts is not None else None,
+        )
         self._validate_file_constraints()
         probe_data = self._probe_json()
 
@@ -532,6 +593,12 @@ class SourceVideo(BaseVideo):
                 raise MediaSplitError(
                     f"Requested parts '{parts.raw_spec}' out of range (video has 1 part)"
                 )
+            logger.info(
+                "No split needed for '%s' (duration=%.2fs <= %ds)",
+                self._path,
+                duration,
+                self._config.segment_seconds,
+            )
             return [
                 VideoSegment(
                     path=self._path,
@@ -584,11 +651,13 @@ class SourceVideo(BaseVideo):
         if result.returncode != 0:
             self._cleanup_partial_segments(workspace, target_ext)
             details = result.stderr.strip() or f"exit code {result.returncode}"
+            logger.error("Split failed for '%s': %s", self._path, details)
             raise MediaSplitError(f"Failed to split '{self._path}': {details}")
 
         segment_files = sorted(workspace.job_dir.glob(f"segment_*{target_ext}"))
         if not segment_files or any(seg_file.stat().st_size <= 0 for seg_file in segment_files):
             self._cleanup_partial_segments(workspace, target_ext)
+            logger.error("Segmentation produced invalid or empty output for '%s'", self._path)
             raise MediaSplitError(f"Segmentation produced invalid or empty output for '{self._path}'")
 
         if parts is not None:
@@ -608,6 +677,7 @@ class SourceVideo(BaseVideo):
             remaining = max(0.0, remaining - estimated)
             if idx not in selected_indices:
                 segment_file.unlink(missing_ok=True)
+                logger.debug("Discarded unselected segment %d: %s", idx, segment_file)
                 continue
 
             seg_duration = self._measure_segment_duration(segment_file, fallback_duration=estimated)
@@ -623,4 +693,11 @@ class SourceVideo(BaseVideo):
                 )
             )
 
+        logger.info(
+            "Split completed for '%s': kept %d/%d segment(s) in '%s'",
+            self._path,
+            len(segments),
+            len(segment_files),
+            workspace.job_dir,
+        )
         return segments

@@ -31,8 +31,9 @@ transcodage/
 │   ├── context.md
 │   ├── problems.md
 │   └── workflow-dev.md
-├── storage/                    # Dossiers médias locaux (ignorés par Git)
+├── storage/                    # Dossiers médias et logs locaux (ignorés par Git)
 │   ├── inputs/                 # Déposez ici vos vidéos sources à tester
+│   ├── logs/                   # Fichiers de logs rotatifs (transcodage.log)
 │   └── segments/               # Segments générés par job (<job_id>/)
 ├── todos/                      # Suivi des sprints
 │   └── sprint-1.md

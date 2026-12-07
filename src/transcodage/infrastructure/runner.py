@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import logging
 import subprocess
+import time
 from typing import Protocol
 
 from transcodage.domain.exceptions import CommandTimeoutError, TranscodeError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,8 @@ class SubprocessMediaRunner:
         timeout_seconds: int | None,
     ) -> CommandResult:
         command = [binary, *args]
+        started_at = time.monotonic()
+        logger.debug("Executing %s (timeout=%ss)", binary, timeout_seconds)
         try:
             completed = subprocess.run(
                 command,
@@ -76,13 +82,26 @@ class SubprocessMediaRunner:
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            logger.error("Command '%s' timed out after %ss", binary, timeout_seconds)
             raise CommandTimeoutError(
                 f"Command '{binary}' timed out after {timeout_seconds}s"
             ) from exc
         except OSError as exc:
+            logger.error("Failed to execute media binary '%s': %s", binary, exc)
             raise TranscodeError(
                 f"Failed to execute media binary '{binary}': {exc}"
             ) from exc
+
+        elapsed = time.monotonic() - started_at
+        if completed.returncode != 0:
+            logger.warning(
+                "Command '%s' exited with code %d in %.2fs",
+                binary,
+                completed.returncode,
+                elapsed,
+            )
+        else:
+            logger.debug("Command '%s' finished in %.2fs (rc=0)", binary, elapsed)
 
         return CommandResult(
             returncode=completed.returncode,
