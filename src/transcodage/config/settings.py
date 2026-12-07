@@ -10,7 +10,7 @@ class PipelineConfig:
     """Configuration typée du pipeline d'inspection et de découpage."""
 
     segment_minutes: int = 5
-    max_file_size_mb: int = 2048
+    max_file_size_mb: int = 10048
     max_duration_seconds: int = 7200
     probe_timeout_seconds: int = 30
     split_timeout_seconds: int = 300

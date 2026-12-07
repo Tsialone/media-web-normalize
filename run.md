@@ -1,0 +1,86 @@
+# Guide d'Exécution (`run.md`)
+
+> **État actuel (Sprint 1 complet)** :
+> - **Disponible** : découpage (`split`), vérification de santé (`check` / `split --check`) et inspection complète (`inspect` = découpage + santé + extraction des points clés) via `main.py`.
+
+---
+
+## 1. Préparer une vidéo
+
+Placez votre fichier vidéo dans **`storage/inputs/`**, par exemple :
+
+```text
+storage/inputs/ma_video.mp4
+```
+
+*(Vous pouvez aussi passer un nom relatif dans `storage/segments/`, ex. `ma_video/segment_0000.mp4`, ou un chemin complet.)*
+
+---
+
+## 2. Commandes disponibles (`main.py`)
+
+### A. Inspection complète (`inspect`) *(recommandée)*
+
+Enchaîne tout le flux du Sprint 1 : découpage si nécessaire, vérification de santé et extraction de toutes les caractéristiques (conteneur, vidéo, HDR/rotation/VFR, audio, sous-titres) :
+
+```powershell
+python main.py inspect ma_video.mp4
+```
+
+Options utiles :
+- Découper par tranches de 1 minute et n'inspecter que les parties 1 à 2 :
+  ```powershell
+  python main.py inspect ma_video.mp4 --minutes 1 --parts "[1:2]"
+  ```
+- Sortie structurée au format JSON (pratique pour debug ou futur moteur de décision) :
+  ```powershell
+  python main.py inspect ma_video.mp4 --json
+  ```
+- Nettoyer automatiquement les segments temporaires en fin d'analyse :
+  ```powershell
+  python main.py inspect ma_video.mp4 --minutes 1 --cleanup
+  ```
+
+---
+
+### B. Vérifier uniquement la santé d'une vidéo (`check`)
+
+```powershell
+python main.py check ma_video.mp4
+```
+
+Vérifie : conteneur valide, flux vidéo réel (hors pochette), dimensions/durée, cohérence des timestamps et intégrité de décodage.
+
+---
+
+### C. Découper uniquement une vidéo (`split`)
+
+```powershell
+python main.py split ma_video.mp4 --minutes 1
+```
+
+Options utiles :
+- Garder uniquement certaines parties (`[1:2]`, `1:2`, `2:`, `:2`, `2`, `1,3`, numérotation à partir de `1`) :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --parts "[1:2]"
+  ```
+- Découper **et** vérifier la santé de chaque segment conservé :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --parts "[1:2]" --check
+  ```
+- Personnaliser le dossier de sortie *(par défaut : `storage/segments/<nom_du_fichier>/`)* :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --job-id test1
+  ```
+- Nettoyer les segments temporaires juste après :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --cleanup
+  ```
+
+---
+
+## 3. Lancer tous les tests du projet
+
+```powershell
+python -m unittest discover -s tests -v
+```

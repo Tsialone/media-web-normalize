@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.models import HealthReport, MediaProfile
-from transcodage.domain.video import VideoSegment
+from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
+from transcodage.domain.video import SourceVideo, VideoSegment
 from transcodage.infrastructure.runner import CommandRunner
+from transcodage.infrastructure.workspace import Workspace
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,30 @@ class InspectionPipeline:
         """Exécuteur média utilisé par le pipeline."""
         return self._runner
 
-    def inspect(self, input_path: Path) -> InspectionResult:
-        """Exécute le flux complet d'analyse sur une vidéo source."""
-        raise NotImplementedError("Inspection pipeline will be implemented after Sprint 1-4")
+    def inspect(
+        self,
+        input_path: Path,
+        parts: PartSelection | None = None,
+        job_id: str | None = None,
+        cleanup: bool = True,
+    ) -> InspectionResult:
+        """Exécute le flux complet : découpage, santé et extraction des points clés."""
+        workspace = Workspace.for_video(self._config, input_path, job_id=job_id)
+        source = SourceVideo(path=input_path, config=self._config, runner=self._runner)
+
+        try:
+            segments = source.split(workspace, parts=parts)
+            inspections: list[SegmentInspection] = []
+            for segment in segments:
+                health = segment.check_health()
+                profile = segment.extract_profile() if health.is_healthy else None
+                inspections.append(
+                    SegmentInspection(segment=segment, health=health, profile=profile)
+                )
+            return InspectionResult(
+                source_path=source.path,
+                segments=tuple(inspections),
+            )
+        finally:
+            if cleanup:
+                workspace.cleanup()

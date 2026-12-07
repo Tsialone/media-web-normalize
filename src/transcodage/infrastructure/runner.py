@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import subprocess
 from typing import Protocol
+
+from transcodage.domain.exceptions import CommandTimeoutError, TranscodeError
 
 
 @dataclass(frozen=True)
@@ -55,13 +58,45 @@ class SubprocessMediaRunner:
         """Nom ou chemin du binaire ffprobe."""
         return self._ffprobe_binary
 
+    def _execute(
+        self,
+        binary: str,
+        args: Sequence[str],
+        timeout_seconds: int | None,
+    ) -> CommandResult:
+        command = [binary, *args]
+        try:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise CommandTimeoutError(
+                f"Command '{binary}' timed out after {timeout_seconds}s"
+            ) from exc
+        except OSError as exc:
+            raise TranscodeError(
+                f"Failed to execute media binary '{binary}': {exc}"
+            ) from exc
+
+        return CommandResult(
+            returncode=completed.returncode,
+            stdout=completed.stdout,
+            stderr=completed.stderr,
+        )
+
     def run_ffprobe(
         self,
         args: Sequence[str],
         timeout_seconds: int | None = None,
     ) -> CommandResult:
         """Exécute ffprobe via sous-processus avec timeout borné."""
-        raise NotImplementedError("Subprocess execution will be implemented in Sprint 1-2")
+        return self._execute(self._ffprobe_binary, args, timeout_seconds)
 
     def run_ffmpeg(
         self,
@@ -69,4 +104,4 @@ class SubprocessMediaRunner:
         timeout_seconds: int | None = None,
     ) -> CommandResult:
         """Exécute ffmpeg via sous-processus avec timeout borné."""
-        raise NotImplementedError("Subprocess execution will be implemented in Sprint 1-2")
+        return self._execute(self._ffmpeg_binary, args, timeout_seconds)

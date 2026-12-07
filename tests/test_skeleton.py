@@ -48,8 +48,8 @@ class SkeletonArchitectureTests(unittest.TestCase):
             self.assertTrue(issubclass(exc_cls, TranscodeError))
 
     def test_config_derived_properties_and_validation(self) -> None:
-        self.assertEqual(self.config.segment_seconds, 300)
-        self.assertEqual(self.config.max_file_size_bytes, 2048 * 1024 * 1024)
+        self.assertEqual(self.config.segment_seconds, self.config.segment_minutes * 60)
+        self.assertEqual(self.config.max_file_size_bytes, self.config.max_file_size_mb * 1024 * 1024)
         self.assertEqual(self.config.default_source_dir, Path("storage/inputs"))
         self.assertEqual(self.config.default_segments_dir, Path("storage/segments"))
         with self.assertRaises(ValueError):
@@ -109,13 +109,13 @@ class SkeletonArchitectureTests(unittest.TestCase):
         self.assertEqual(segment.parent_path, source.path)
         self.assertTrue(str(workspace.segment_pattern()).endswith("segment_%04d.mp4"))
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(InvalidMediaError):
             source.split(workspace)
-        with self.assertRaises(NotImplementedError):
-            segment.check_health()
-        with self.assertRaises(NotImplementedError):
+        health_report = segment.check_health()
+        self.assertFalse(health_report.is_healthy)
+        with self.assertRaises(InvalidMediaError):
             segment.extract_profile()
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(InvalidMediaError):
             pipeline.inspect(source.path)
 
 

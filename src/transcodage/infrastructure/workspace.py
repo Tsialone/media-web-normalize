@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
+import shutil
 from types import TracebackType
 from typing import TYPE_CHECKING
 import uuid
 
 if TYPE_CHECKING:
     from transcodage.config.settings import PipelineConfig
+
+_UNSAFE_FOLDER_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class Workspace:
@@ -22,6 +26,21 @@ class Workspace:
         """Crée un espace de travail isolé sous le dossier par défaut des segments."""
         return cls(root_dir=config.default_segments_dir, job_id=job_id)
 
+    @classmethod
+    def for_video(
+        cls,
+        config: PipelineConfig,
+        video_path: Path,
+        job_id: str | None = None,
+    ) -> Workspace:
+        """Crée un espace de travail nommé d'après le nom du fichier vidéo."""
+        if job_id:
+            folder_name = job_id
+        else:
+            sanitized = _UNSAFE_FOLDER_CHARS_RE.sub("_", Path(video_path).stem).strip("._")
+            folder_name = sanitized or "video"
+        return cls(root_dir=config.default_segments_dir, job_id=folder_name)
+
     @property
     def job_id(self) -> str:
         """Identifiant unique du job associé à cet espace de travail."""
@@ -34,7 +53,8 @@ class Workspace:
 
     def prepare(self) -> Path:
         """Crée le répertoire temporaire du job sur le disque."""
-        raise NotImplementedError("Workspace preparation will be implemented in Sprint 1-2")
+        self._job_dir.mkdir(parents=True, exist_ok=True)
+        return self._job_dir
 
     def segment_pattern(self, extension: str = ".mp4") -> Path:
         """Retourne le motif de nommage pour les segments générés."""
@@ -47,7 +67,8 @@ class Workspace:
 
     def cleanup(self) -> None:
         """Supprime le répertoire temporaire et tout son contenu."""
-        raise NotImplementedError("Workspace cleanup will be implemented in Sprint 1-2")
+        if self._job_dir.exists():
+            shutil.rmtree(self._job_dir)
 
     def __enter__(self) -> Workspace:
         self.prepare()
