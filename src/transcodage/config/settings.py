@@ -80,7 +80,12 @@ class PipelineConfig:
     default_source_dir: Path = Path("storage/inputs")
     default_segments_dir: Path = Path("storage/segments")
     default_output_dir: Path = Path("storage/outputs")
+    default_api_inputs_dir: Path = Path("storage/api_inputs")
     default_logs_dir: Path = Path("storage/logs")
+    database_url: str = "sqlite:///storage/transcodage.db"
+    jwt_secret_key: str = "dev-insecure-change-me-in-prod"
+    jwt_expire_minutes: int = 1440
+    job_retention_hours: int = 24
     log_level: str = "INFO"
     log_to_file: bool = True
     log_to_console: bool = True
@@ -131,7 +136,14 @@ class PipelineConfig:
             raise ValueError("video_maxrate_kbps and video_bufsize_kbps must be positive")
         if self.ffmpeg_threads <= 0:
             raise ValueError("ffmpeg_threads must be strictly positive")
-
+        if not self.database_url.strip():
+            raise ValueError("database_url cannot be empty")
+        if not self.jwt_secret_key.strip():
+            raise ValueError("jwt_secret_key cannot be empty")
+        if self.jwt_expire_minutes <= 0:
+            raise ValueError("jwt_expire_minutes must be strictly positive")
+        if self.job_retention_hours <= 0:
+            raise ValueError("job_retention_hours must be strictly positive")
     @property
     def segment_seconds(self) -> int:
         """Retourne la durée d'un segment en secondes."""

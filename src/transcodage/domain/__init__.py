@@ -17,13 +17,18 @@ from transcodage.domain.decision import (
     VideoTransform,
 )
 from transcodage.domain.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
     CommandTimeoutError,
     CorruptedMediaError,
+    DuplicateUserError,
     InvalidMediaError,
+    JobNotFoundError,
     MediaSplitError,
     ResourceLimitError,
     TranscodeError,
 )
+from transcodage.domain.jobs import JobStatus, TranscodeJob
 from transcodage.domain.models import (
     AudioStreamInfo,
     ContainerInfo,
@@ -34,19 +39,25 @@ from transcodage.domain.models import (
     SubtitleStreamInfo,
     VideoStreamInfo,
 )
+from transcodage.domain.users import User
 from transcodage.domain.video import BaseVideo, SourceVideo, VideoSegment
 
 __all__ = [
     "AudioStreamInfo",
     "AudioTransform",
+    "AuthenticationError",
+    "AuthorizationError",
     "BaseVideo",
     "CommandTimeoutError",
     "CompatibilityLevel",
     "CompatibilityMatrixReport",
     "ContainerInfo",
     "CorruptedMediaError",
+    "DuplicateUserError",
     "HealthReport",
     "InvalidMediaError",
+    "JobNotFoundError",
+    "JobStatus",
     "MediaProfile",
     "MediaSplitError",
     "NormalizationAction",
@@ -62,6 +73,8 @@ __all__ = [
     "SubtitleCategory",
     "SubtitleStreamInfo",
     "TranscodeError",
+    "TranscodeJob",
+    "User",
     "VideoSegment",
     "VideoStreamInfo",
     "VideoTransform",

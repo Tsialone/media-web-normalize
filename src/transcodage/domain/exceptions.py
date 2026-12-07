@@ -23,3 +23,19 @@ class CommandTimeoutError(TranscodeError):
 
 class ResourceLimitError(TranscodeError):
     """Levée lorsqu'un média dépasse les limites de ressources configurées."""
+
+
+class AuthenticationError(TranscodeError):
+    """Levée lors d'un échec d'authentification ou de token invalide/expiré."""
+
+
+class AuthorizationError(TranscodeError):
+    """Levée lorsqu'un utilisateur tente d'accéder à une ressource qui ne lui appartient pas."""
+
+
+class DuplicateUserError(TranscodeError):
+    """Levée lorsqu'un email ou nom d'utilisateur existe déjà."""
+
+
+class JobNotFoundError(TranscodeError):
+    """Levée lorsqu'un job demandé est introuvable."""

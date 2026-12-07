@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+from sqlalchemy import inspect, text
+
+from transcodage.config.settings import PipelineConfig
+from transcodage.domain.exceptions import (
+    AuthenticationError,
+    DuplicateUserError,
+    InvalidMediaError,
+    JobNotFoundError,
+    ResourceLimitError,
+)
+from transcodage.domain.jobs import JobStatus, TranscodeJob
+from transcodage.domain.users import User
+from transcodage.infrastructure.auth import PasswordHasher, TokenService
+from transcodage.infrastructure.database import DatabaseManager
+from transcodage.infrastructure.job_store import SQLAlchemyJobRepository
+from transcodage.infrastructure.storage import LocalStorageBackend
+from transcodage.infrastructure.user_store import SQLAlchemyUserRepository
+
+
+class LocalStorageBackendTestCase(unittest.TestCase):
+    """Vérifie le stockage streamé local, les limites anti-DoS et la purge."""
+
+    def _create_storage(self, tmp_path: Path, max_file_size_mb: int = 1) -> LocalStorageBackend:
+        config = PipelineConfig(
+            default_api_inputs_dir=tmp_path / "api_inputs",
+            default_output_dir=tmp_path / "outputs",
+            max_file_size_mb=max_file_size_mb,
+        )
+        return LocalStorageBackend(config)
+
+    def test_save_upload_and_cleanup_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            storage = self._create_storage(Path(tmp_dir), max_file_size_mb=1)
+            payload = b"hello-video-stream" * 20
+            saved_path, saved_size = storage.save_upload(
+                "job-12345678",
+                "../Mon Film (2025)!.mkv",
+                io.BytesIO(payload),
+            )
+
+            self.assertEqual(saved_size, len(payload))
+            self.assertTrue(saved_path.is_file())
+            self.assertEqual(saved_path.read_bytes(), payload)
+
+            output_path = storage.output_path_for("job-12345678", "Mon Film.mkv")
+            self.assertEqual(output_path.name, "Mon_Film_job-1234.mp4")
+            output_path.write_bytes(b"mp4-output")
+
+            storage.delete_input_dir("job-12345678")
+            self.assertFalse(saved_path.parent.exists())
+            self.assertTrue(output_path.is_file())
+
+            storage.delete_job_files("job-12345678", output_path=output_path)
+            self.assertFalse(output_path.exists())
+
+    def test_save_upload_rejects_empty_and_cleans_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            storage = self._create_storage(tmp_path)
+            with self.assertRaises(InvalidMediaError):
+                storage.save_upload("job-empty", "empty.mp4", io.BytesIO(b""))
+            self.assertFalse((tmp_path / "api_inputs" / "job-empty").exists())
+
+    def test_save_upload_aborts_when_exceeding_max_size(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            storage = self._create_storage(tmp_path, max_file_size_mb=1)
+            oversized = io.BytesIO(b"x" * (1024 * 1024 + 64))
+            with self.assertRaises(ResourceLimitError):
+                storage.save_upload("job-oversize", "big.mkv", oversized)
+            self.assertFalse((tmp_path / "api_inputs" / "job-oversize").exists())
+
+
+class AuthServicesTestCase(unittest.TestCase):
+    """Vérifie le hachage scrypt et les jetons JWT HS256."""
+
+    def test_password_hasher_roundtrip(self) -> None:
+        hasher = PasswordHasher()
+        digest_one = hasher.hash_password("secret-123")
+        digest_two = hasher.hash_password("secret-123")
+
+        self.assertTrue(digest_one.startswith("scrypt$"))
+        self.assertNotEqual(digest_one, digest_two)
+        self.assertTrue(hasher.verify_password("secret-123", digest_one))
+        self.assertFalse(hasher.verify_password("wrong-pass", digest_one))
+        self.assertFalse(hasher.verify_password("secret-123", "invalid-format"))
+
+        with self.assertRaises(ValueError):
+            hasher.hash_password("123")
+
+    def test_token_service_valid_expired_and_tampered(self) -> None:
+        tokens = TokenService(secret_key="test-secret-key", expire_minutes=15)
+        now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        token = tokens.create_access_token(user_id="user-1", email="a@example.com", now=now)
+
+        claims = tokens.decode_access_token(token, now=now + timedelta(minutes=5))
+        self.assertEqual(claims["sub"], "user-1")
+        self.assertEqual(claims["email"], "a@example.com")
+
+        with self.assertRaises(AuthenticationError):
+            tokens.decode_access_token(token, now=now + timedelta(minutes=20))
+
+        header, payload, sig = token.split(".")
+        tampered = f"{header}.{payload}.{'A' * len(sig)}"
+        with self.assertRaises(AuthenticationError):
+            tokens.decode_access_token(tampered, now=now)
+
+
+class AlembicAndRepositoriesTestCase(unittest.TestCase):
+    """Vérifie les migrations Alembic et les dépôts SQLAlchemy User/Job."""
+
+    def _create_migrated_db(self) -> tuple[Path, DatabaseManager]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        tmp_path = Path(tmp.name)
+        db_path = tmp_path / "transcodage.db"
+        db = DatabaseManager(f"sqlite:///{db_path.as_posix()}")
+        self.addCleanup(db.dispose)
+        db.run_migrations()
+        return tmp_path, db
+
+    def test_alembic_migrations_create_schema_and_are_idempotent(self) -> None:
+        _, db = self._create_migrated_db()
+        db.run_migrations()
+
+        inspector = inspect(db.engine)
+        tables = set(inspector.get_table_names())
+        self.assertEqual(tables, {"alembic_version", "jobs", "users"})
+
+        with db.session_scope() as session:
+            version = session.scalar(text("SELECT version_num FROM alembic_version"))
+        self.assertEqual(version, "0001_initial")
+
+    def test_user_repository_crud_and_uniqueness(self) -> None:
+        _, db = self._create_migrated_db()
+        repo = SQLAlchemyUserRepository(db)
+
+        user = User(
+            user_id="usr-1",
+            email="Alice@Example.COM",
+            username="AliceDev",
+            password_hash="scrypt$00$00",
+            is_active=True,
+            created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+        )
+        created = repo.create_user(user)
+        self.assertEqual(created.email, "alice@example.com")
+        self.assertEqual(created.username, "alicedev")
+        self.assertEqual(created.created_at.tzinfo, timezone.utc)
+
+        self.assertEqual(repo.get_by_email("ALICE@EXAMPLE.COM"), created)
+        self.assertEqual(repo.get_by_username("ALICEDEV"), created)
+        self.assertEqual(repo.get_by_id("usr-1"), created)
+        self.assertIsNone(repo.get_by_id("missing"))
+
+        with self.assertRaises(DuplicateUserError):
+            repo.create_user(
+                User(
+                    user_id="usr-2",
+                    email="alice@example.com",
+                    username="other",
+                    password_hash="scrypt$00$00",
+                    is_active=True,
+                    created_at=datetime(2026, 12, 1, 12, 1, tzinfo=timezone.utc),
+                )
+            )
+
+        with self.assertRaises(DuplicateUserError):
+            repo.create_user(
+                User(
+                    user_id="usr-3",
+                    email="bob@example.com",
+                    username="AliceDev",
+                    password_hash="scrypt$00$00",
+                    is_active=True,
+                    created_at=datetime(2026, 12, 1, 12, 2, tzinfo=timezone.utc),
+                )
+            )
+
+    def test_job_repository_queue_lifecycle_recovery_and_ttl(self) -> None:
+        tmp_path, db = self._create_migrated_db()
+        users = SQLAlchemyUserRepository(db)
+        jobs = SQLAlchemyJobRepository(db)
+
+        for uid in ("usr-a", "usr-b"):
+            users.create_user(
+                User(
+                    user_id=uid,
+                    email=f"{uid}@example.com",
+                    username=uid,
+                    password_hash="scrypt$00$00",
+                    is_active=True,
+                    created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+                )
+            )
+
+        t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        job1 = TranscodeJob(
+            job_id="job-1",
+            user_id="usr-a",
+            source_filename="first.mkv",
+            input_path=tmp_path / "first.mkv",
+            output_path=None,
+            status=JobStatus.PENDING,
+            input_size_bytes=1024,
+            preferred_audio_lang="fra",
+            processing_device="cpu",
+            created_at=t0,
+            updated_at=t0,
+        )
+        job2 = TranscodeJob(
+            job_id="job-2",
+            user_id="usr-b",
+            source_filename="second.mkv",
+            input_path=tmp_path / "second.mkv",
+            output_path=None,
+            status=JobStatus.PENDING,
+            input_size_bytes=2048,
+            created_at=t0 + timedelta(seconds=10),
+            updated_at=t0 + timedelta(seconds=10),
+        )
+        jobs.enqueue(job1)
+        jobs.enqueue(job2)
+
+        claimed1 = jobs.claim_next_pending()
+        self.assertIsNotNone(claimed1)
+        assert claimed1 is not None
+        self.assertEqual(claimed1.job_id, "job-1")
+        self.assertEqual(claimed1.status, JobStatus.RUNNING)
+
+        updated = jobs.update_progress("job-1", 135.0, "Normalisation")
+        self.assertEqual(updated.progress_percent, 100.0)
+        self.assertEqual(updated.progress_label, "Normalisation")
+
+        recovered = jobs.recover_interrupted_jobs()
+        self.assertEqual(recovered, 1)
+        reloaded = jobs.get("job-1")
+        assert reloaded is not None
+        self.assertEqual(reloaded.status, JobStatus.PENDING)
+        self.assertEqual(reloaded.progress_percent, 0.0)
+
+        reclaimed = jobs.claim_next_pending()
+        assert reclaimed is not None
+        self.assertEqual(reclaimed.job_id, "job-1")
+
+        out_path = tmp_path / "first_job-1.mp4"
+        completed = jobs.mark_completed(
+            "job-1",
+            output_path=out_path,
+            action="direct-stream",
+            output_size_bytes=900,
+            web_score_percent=100.0,
+            expires_at=t0 + timedelta(hours=1),
+        )
+        self.assertEqual(completed.status, JobStatus.COMPLETED)
+        self.assertEqual(completed.output_path, out_path)
+        self.assertEqual(completed.progress_percent, 100.0)
+
+        claimed2 = jobs.claim_next_pending()
+        assert claimed2 is not None
+        self.assertEqual(claimed2.job_id, "job-2")
+        failed = jobs.mark_failed(
+            "job-2",
+            status=JobStatus.REJECTED,
+            error_message="Corrupted container",
+            expires_at=t0 + timedelta(hours=48),
+        )
+        self.assertEqual(failed.status, JobStatus.REJECTED)
+        self.assertEqual(failed.error_message, "Corrupted container")
+
+        self.assertIsNone(jobs.claim_next_pending())
+
+        usr_a_jobs = jobs.list_by_user("usr-a")
+        self.assertEqual([item.job_id for item in usr_a_jobs], ["job-1"])
+        usr_b_jobs = jobs.list_by_user("usr-b")
+        self.assertEqual([item.job_id for item in usr_b_jobs], ["job-2"])
+
+        expired = jobs.list_expired_jobs(now=t0 + timedelta(hours=2))
+        self.assertEqual([item.job_id for item in expired], ["job-1"])
+
+        self.assertTrue(jobs.delete_job("job-1"))
+        self.assertFalse(jobs.delete_job("job-1"))
+        self.assertIsNone(jobs.get("job-1"))
+
+        with self.assertRaises(JobNotFoundError):
+            jobs.update_progress("unknown", 50.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
