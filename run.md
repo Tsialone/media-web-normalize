@@ -1,57 +1,67 @@
 # Guide d'Exécution (`run.md`)
 
-> **État actuel (fin du Sprint 1-2)** :
-> - **Disponible** : découpage en segments de `X` minutes via `main.py` (`SourceVideo.split`).
-> - **À venir (Sprints 1-3 et 1-4)** : vérification de santé (`check_health`) et extraction complète des points clés (`extract_profile`).
+> **État actuel (fin du Sprint 1-3)** :
+> - **Disponible** : découpage (`split`) et vérification de santé (`check` / `split --check`) via `main.py`.
+> - **À venir (Sprint 1-4)** : extraction complète des points clés (`extract_profile`).
 
 ---
 
-## 1. Tester sur une de vos vidéos
+## 1. Préparer une vidéo
 
-### Étape 1 — Déposer votre vidéo
-Placez votre fichier vidéo dans le dossier **`storage/inputs/`**, par exemple :
+Placez votre fichier vidéo dans **`storage/inputs/`**, par exemple :
 
 ```text
 storage/inputs/ma_video.mp4
 ```
 
-### Étape 2 — Lancer le découpage depuis le terminal (à la racine du projet)
-
-```powershell
-python main.py ma_video.mp4
-```
-
-Options utiles :
-- Changer la taille des segments (ex. `1` minute au lieu de `5` par défaut) :
-  ```powershell
-  python main.py ma_video.mp4 --minutes 1
-  ```
-- Garder uniquement certaines parties (numérotation à partir de `1`) :
-  ```powershell
-  python main.py ma_video.mp4 --minutes 1 --parts "[1:2]"
-  ```
-  Syntaxes acceptées pour `--parts` :
-  - `[1:2]` ou `1:2` : garde les parties **1 à 2** (incluses)
-  - `2:` : à partir de la partie **2** jusqu'à la fin
-  - `:2` : du début jusqu'à la partie **2**
-  - `2` : uniquement la partie **2**
-  - `1,3` : les parties **1 et 3**
-- Personnaliser le nom du dossier de sortie *(par défaut, c'est le nom du fichier vidéo)* :
-  ```powershell
-  python main.py ma_video.mp4 --minutes 1 --job-id test1
-  ```
-- Nettoyer automatiquement les segments temporaires après exécution :
-  ```powershell
-  python main.py ma_video.mp4 --minutes 1 --cleanup
-  ```
-
-### Résultat
-- Si la vidéo dure **<= `--minutes`** : elle n'est pas copiée, le terminal affiche directement le fichier source.
-- Si la vidéo dure **> `--minutes`** : les segments conservés sont créés dans **`storage/segments/<nom_du_fichier>/`** (les parties non demandées via `--parts` sont supprimées automatiquement).
+*(Pour vérifier un segment déjà découpé, vous pouvez aussi passer directement son nom relatif dans `storage/segments/`, ex. `ma_video/segment_0000.mp4`, ou un chemin complet.)*
 
 ---
 
-## 2. Lancer tous les tests du projet
+## 2. Commandes disponibles (`main.py`)
+
+### A. Vérifier la santé d'une vidéo (`check`)
+
+```powershell
+python main.py check ma_video.mp4
+```
+
+Vérifie : conteneur valide, flux vidéo réel (hors pochette), dimensions/durée, cohérence des timestamps et intégrité de décodage.
+
+---
+
+### B. Découper une vidéo en segments de `X` minutes (`split`)
+
+```powershell
+python main.py split ma_video.mp4
+```
+
+Options utiles :
+- Définir la durée d'un segment en minutes (ex. `1` min au lieu de `5`) :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1
+  ```
+- Garder uniquement certaines parties (numérotation à partir de `1`) :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --parts "[1:2]"
+  ```
+  Syntaxes acceptées pour `--parts` : `[1:2]`, `1:2`, `2:`, `:2`, `2`, `1,3`.
+- Découper **et** vérifier la santé de chaque segment conservé :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --parts "[1:2]" --check
+  ```
+- Personnaliser le dossier de sortie *(par défaut : `storage/segments/<nom_du_fichier>/`)* :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --job-id test1
+  ```
+- Nettoyer les segments temporaires juste après :
+  ```powershell
+  python main.py split ma_video.mp4 --minutes 1 --check --cleanup
+  ```
+
+---
+
+## 3. Lancer tous les tests du projet
 
 ```powershell
 python -m unittest discover -s tests -v

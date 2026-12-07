@@ -111,8 +111,8 @@ class SkeletonArchitectureTests(unittest.TestCase):
 
         with self.assertRaises(InvalidMediaError):
             source.split(workspace)
-        with self.assertRaises(NotImplementedError):
-            segment.check_health()
+        health_report = segment.check_health()
+        self.assertFalse(health_report.is_healthy)
         with self.assertRaises(NotImplementedError):
             segment.extract_profile()
         with self.assertRaises(NotImplementedError):

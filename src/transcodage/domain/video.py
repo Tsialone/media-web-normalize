@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain.exceptions import (
+    CommandTimeoutError,
     InvalidMediaError,
     MediaSplitError,
     ResourceLimitError,
@@ -51,6 +53,16 @@ _MKV_COPY_SUBTITLE_CODECS = frozenset({
     "webvtt",
     "hdmv_pgs_subtitle",
     "dvd_subtitle",
+})
+_STATIC_IMAGE_FORMATS = frozenset({
+    "image2",
+    "image2pipe",
+    "jpeg_pipe",
+    "png_pipe",
+    "bmp_pipe",
+    "tiff_pipe",
+    "ppm_pipe",
+    "pgm_pipe",
 })
 
 
@@ -146,14 +158,19 @@ class BaseVideo:
         raise InvalidMediaError("No valid video stream found (excluding attached pictures)")
 
     @staticmethod
-    def _parse_positive_float(value: Any) -> float | None:
+    def _parse_float(value: Any) -> float | None:
         if value is None:
             return None
         try:
             parsed = float(value)
         except (TypeError, ValueError):
             return None
-        return parsed if parsed > 0 else None
+        return parsed if math.isfinite(parsed) else None
+
+    @classmethod
+    def _parse_positive_float(cls, value: Any) -> float | None:
+        parsed = cls._parse_float(value)
+        return parsed if parsed is not None and parsed > 0 else None
 
     def _extract_duration_seconds(
         self,
@@ -173,9 +190,180 @@ class BaseVideo:
             )
         return duration
 
+    @classmethod
+    def _is_static_image(
+        cls,
+        format_name: str,
+        primary_video_stream: dict[str, Any],
+    ) -> bool:
+        tokens = {token.strip().lower() for token in format_name.split(",") if token.strip()}
+        if tokens & _STATIC_IMAGE_FORMATS:
+            return True
+        if "webp_pipe" in tokens:
+            nb_frames = cls._parse_float(primary_video_stream.get("nb_frames"))
+            if nb_frames is not None and nb_frames <= 1:
+                return True
+        return False
+
+    def _check_stream_coherence(
+        self,
+        probe_data: dict[str, Any],
+        primary_video_stream: dict[str, Any],
+        container_duration: float,
+    ) -> tuple[list[str], list[str]]:
+        """Vérifie dimensions, start_time et cohérence des durées."""
+        errors: list[str] = []
+        warnings: list[str] = []
+
+        width = self._parse_float(primary_video_stream.get("width")) or 0.0
+        height = self._parse_float(primary_video_stream.get("height")) or 0.0
+        if width <= 0 or height <= 0:
+            errors.append(f"Invalid video dimensions: {width}x{height}")
+
+        format_info = probe_data.get("format") or {}
+        raw_start = format_info.get("start_time")
+        if raw_start is not None:
+            start_time = self._parse_float(raw_start)
+            if start_time is None:
+                errors.append(f"Invalid container start_time: {raw_start!r}")
+            elif start_time < -1.0 or start_time > 10.0:
+                warnings.append(f"Unusual container start_time offset: {start_time:.3f}s")
+
+        stream_duration = self._parse_float(primary_video_stream.get("duration"))
+        if stream_duration is not None:
+            if stream_duration <= 0:
+                errors.append(f"Invalid video stream duration: {stream_duration}")
+            elif abs(container_duration - stream_duration) > max(5.0, 0.5 * container_duration):
+                warnings.append(
+                    "Container duration differs significantly from video stream duration "
+                    f"({container_duration:.2f}s vs {stream_duration:.2f}s)"
+                )
+
+        return errors, warnings
+
+    def _run_decode_integrity_check(
+        self,
+        video_index: int,
+    ) -> tuple[int, list[str]]:
+        """Exécute un décodage léger vers null avec -xerror pour détecter les corruptions."""
+        result = self._runner.run_ffmpeg(
+            [
+                "-hide_banner",
+                "-v",
+                "error",
+                "-xerror",
+                "-i",
+                str(self._path),
+                "-map",
+                f"0:{video_index}",
+                "-map",
+                "0:a?",
+                "-f",
+                "null",
+                "-",
+            ],
+            timeout_seconds=self._config.health_timeout_seconds,
+        )
+        error_lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+        unique_errors = list(dict.fromkeys(error_lines))[:5]
+        if result.returncode != 0 and not unique_errors:
+            unique_errors.append(f"ffmpeg decode check failed with exit code {result.returncode}")
+        return len(error_lines), unique_errors
+
     def check_health(self) -> HealthReport:
         """Vérifie l'intégrité, la présence d'un flux vidéo et la décodabilité."""
-        raise NotImplementedError("Video health check will be implemented in Sprint 1-3")
+        errors: list[str] = []
+        warnings: list[str] = []
+
+        try:
+            self._validate_file_constraints()
+            probe_data = self._probe_json()
+        except (InvalidMediaError, ResourceLimitError, CommandTimeoutError) as exc:
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=False,
+                decode_errors_count=0,
+                errors=(str(exc),),
+            )
+
+        streams = probe_data.get("streams") or []
+        if not isinstance(streams, list):
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=False,
+                errors=(f"Invalid streams list in ffprobe output for '{self._path}'",),
+            )
+
+        try:
+            primary_video = self._find_primary_video_stream(streams)
+        except InvalidMediaError as exc:
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=False,
+                errors=(str(exc),),
+            )
+
+        format_name = str((probe_data.get("format") or {}).get("format_name") or "")
+        if self._is_static_image(format_name, primary_video):
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=False,
+                errors=(f"Static image format '{format_name}' is not a valid video",),
+            )
+
+        video_index = primary_video.get("index")
+        if video_index is None:
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=False,
+                errors=("Primary video stream is missing stream index",),
+            )
+
+        try:
+            duration = self._extract_duration_seconds(probe_data, primary_video)
+        except (InvalidMediaError, ResourceLimitError) as exc:
+            errors.append(str(exc))
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=True,
+                errors=tuple(errors),
+            )
+
+        coherence_errors, coherence_warnings = self._check_stream_coherence(
+            probe_data,
+            primary_video,
+            duration,
+        )
+        errors.extend(coherence_errors)
+        warnings.extend(coherence_warnings)
+
+        if errors:
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=True,
+                errors=tuple(errors),
+                warnings=tuple(warnings),
+            )
+
+        try:
+            decode_errors_count, decode_errors = self._run_decode_integrity_check(int(video_index))
+        except CommandTimeoutError as exc:
+            return HealthReport(
+                is_healthy=False,
+                has_video_stream=True,
+                decode_errors_count=1,
+                errors=(str(exc),),
+                warnings=tuple(warnings),
+            )
+
+        errors.extend(decode_errors)
+        return HealthReport(
+            is_healthy=len(errors) == 0 and decode_errors_count == 0,
+            has_video_stream=True,
+            decode_errors_count=decode_errors_count,
+            errors=tuple(errors),
+            warnings=tuple(warnings),
+        )
 
     def extract_profile(self) -> MediaProfile:
         """Extrait les points clés du conteneur et des flux pour la normalisation."""

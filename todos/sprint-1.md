@@ -72,17 +72,17 @@ Objets collaborateurs :
 
 ## 3. Vérification de santé sur `BaseVideo` (`BaseVideo.check_health`)
 
-- [ ] **Implémenter `BaseVideo.check_health() -> HealthReport` dans la classe mère**
-  - [ ] **Contrôle conteneur & bornes** : vérifier que `ffprobe` reconnaît un format média valide, fichier non vide, durée `> 0` et `<= max_duration_seconds`.
-  - [ ] **Contrôle flux vidéo réel** : vérifier la présence d'au moins 1 flux `codec_type == "video"` en excluant les pochettes embarquées (`disposition.attached_pic == 1`).
-  - [ ] **Contrôle d'intégrité & décodabilité** : exécuter une passe de vérification légère (`ffmpeg -v error -xerror -i ... -f null -` bornée par timeout) pour détecter les flux tronqués, en-têtes cassés ou erreurs fatales de décodage.
-  - [ ] **Cohérence des timestamps** : détecter les anomalies bloquantes (`PTS`/`DTS` invalides, durée incohérente).
-  - [ ] Retourner un `HealthReport` structuré (disponible identiquement sur `SourceVideo` et sur chaque `VideoSegment`).
-- [ ] **Tests `BaseVideo.check_health`**
-  - [ ] Vidéo saine (avec et sans audio).
-  - [ ] Faux fichier vidéo (ex. fichier texte/HTML renommé `.mp4`).
-  - [ ] Audio seul / image fixe / fichier avec uniquement `attached_pic`.
-  - [ ] Fichier tronqué ou corrompu.
+- [x] **Implémenter `BaseVideo.check_health() -> HealthReport` dans la classe mère**
+  - [x] **Contrôle conteneur & bornes** : vérifier que `ffprobe` reconnaît un format média valide, fichier non vide, durée `> 0` et `<= max_duration_seconds`.
+  - [x] **Contrôle flux vidéo réel** : vérifier la présence d'au moins 1 flux `codec_type == "video"` en excluant les pochettes embarquées (`disposition.attached_pic == 1`).
+  - [x] **Contrôle d'intégrité & décodabilité** : exécuter une passe de vérification légère (`ffmpeg -v error -xerror -i ... -f null -` bornée par timeout) pour détecter les flux tronqués, en-têtes cassés ou erreurs fatales de décodage.
+  - [x] **Cohérence des timestamps** : détecter les anomalies bloquantes (`PTS`/`DTS` invalides, durée incohérente).
+  - [x] Retourner un `HealthReport` structuré (disponible identiquement sur `SourceVideo` et sur chaque `VideoSegment`).
+- [x] **Tests `BaseVideo.check_health`**
+  - [x] Vidéo saine (avec et sans audio).
+  - [x] Faux fichier vidéo (ex. fichier texte/HTML renommé `.mp4`).
+  - [x] Audio seul / image fixe / fichier avec uniquement `attached_pic`.
+  - [x] Fichier tronqué ou corrompu.
 
 ---
 
