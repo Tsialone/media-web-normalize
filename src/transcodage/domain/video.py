@@ -1,14 +1,57 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.models import HealthReport, MediaProfile
+from transcodage.domain.exceptions import (
+    InvalidMediaError,
+    MediaSplitError,
+    ResourceLimitError,
+)
+from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
 
 if TYPE_CHECKING:
     from transcodage.infrastructure.runner import CommandRunner
     from transcodage.infrastructure.workspace import Workspace
+
+_NON_COPY_SEGMENTABLE_FORMATS = frozenset({
+    "gif",
+    "apng",
+    "webp_pipe",
+    "image2",
+    "image2pipe",
+    "tty",
+})
+_CONTAINER_EXTENSION_MAP = {
+    "mp4": ".mp4",
+    "mov": ".mp4",
+    "m4v": ".mp4",
+    "matroska": ".mkv",
+    "webm": ".webm",
+    "mpegts": ".ts",
+    "avi": ".avi",
+    "flv": ".flv",
+}
+_SUPPORTED_SEGMENT_EXTENSIONS = frozenset({
+    ".mp4",
+    ".mov",
+    ".mkv",
+    ".webm",
+    ".ts",
+    ".avi",
+    ".flv",
+})
+_MKV_COPY_SUBTITLE_CODECS = frozenset({
+    "subrip",
+    "srt",
+    "ass",
+    "ssa",
+    "webvtt",
+    "hdmv_pgs_subtitle",
+    "dvd_subtitle",
+})
 
 
 class BaseVideo:
@@ -50,6 +93,85 @@ class BaseVideo:
         if not self.exists:
             return 0
         return self._path.stat().st_size
+
+    def _validate_file_constraints(self) -> None:
+        """Vérifie l'existence, la non-vacuité et la limite de taille du fichier."""
+        if not self.exists:
+            raise InvalidMediaError(f"Video file does not exist: {self._path}")
+        size = self.size_bytes
+        if size <= 0:
+            raise InvalidMediaError(f"Video file is empty: {self._path}")
+        if size > self._config.max_file_size_bytes:
+            raise ResourceLimitError(
+                f"Video file exceeds max size limit ({size} > {self._config.max_file_size_bytes} bytes)"
+            )
+
+    def _probe_json(self) -> dict[str, Any]:
+        """Exécute ffprobe au format JSON et retourne la structure brute validée."""
+        result = self._runner.run_ffprobe(
+            [
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(self._path),
+            ],
+            timeout_seconds=self._config.probe_timeout_seconds,
+        )
+        if result.returncode != 0:
+            details = result.stderr.strip() or f"exit code {result.returncode}"
+            raise InvalidMediaError(f"ffprobe failed for '{self._path}': {details}")
+
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise InvalidMediaError(f"Invalid ffprobe JSON output for '{self._path}'") from exc
+
+        if not isinstance(payload, dict):
+            raise InvalidMediaError(f"Unexpected ffprobe payload type for '{self._path}'")
+        return payload
+
+    @staticmethod
+    def _find_primary_video_stream(streams: list[dict[str, Any]]) -> dict[str, Any]:
+        """Retourne le premier flux vidéo réel en excluant les pochettes embarquées."""
+        for stream in streams:
+            if stream.get("codec_type") != "video":
+                continue
+            disposition = stream.get("disposition") or {}
+            if disposition.get("attached_pic") == 1:
+                continue
+            return stream
+        raise InvalidMediaError("No valid video stream found (excluding attached pictures)")
+
+    @staticmethod
+    def _parse_positive_float(value: Any) -> float | None:
+        if value is None:
+            return None
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed > 0 else None
+
+    def _extract_duration_seconds(
+        self,
+        probe_data: dict[str, Any],
+        primary_video_stream: dict[str, Any],
+    ) -> float:
+        """Extrait une durée positive depuis le conteneur ou le flux vidéo principal."""
+        format_info = probe_data.get("format") or {}
+        duration = self._parse_positive_float(format_info.get("duration"))
+        if duration is None:
+            duration = self._parse_positive_float(primary_video_stream.get("duration"))
+        if duration is None:
+            raise InvalidMediaError(f"Unable to determine a valid positive duration for '{self._path}'")
+        if duration > self._config.max_duration_seconds:
+            raise ResourceLimitError(
+                f"Video duration exceeds limit ({duration:.2f}s > {self._config.max_duration_seconds}s)"
+            )
+        return duration
 
     def check_health(self) -> HealthReport:
         """Vérifie l'intégrité, la présence d'un flux vidéo et la décodabilité."""
@@ -103,6 +225,196 @@ class VideoSegment(BaseVideo):
 class SourceVideo(BaseVideo):
     """Vidéo source en entrée capable de se découper en segments ordonnés."""
 
-    def split(self, workspace: Workspace) -> list[VideoSegment]:
-        """Découpe la vidéo en segments de X minutes dans le workspace fourni."""
-        raise NotImplementedError("Source video splitting will be implemented in Sprint 1-2")
+    @staticmethod
+    def _ensure_segmentable_format(format_name: str) -> None:
+        tokens = {token.strip().lower() for token in format_name.split(",") if token.strip()}
+        if not tokens:
+            return
+        if tokens & _NON_COPY_SEGMENTABLE_FORMATS and not (tokens & set(_CONTAINER_EXTENSION_MAP)):
+            raise MediaSplitError(
+                f"Format '{format_name}' cannot be split losslessly with stream copy"
+            )
+
+    def _resolve_segment_extension(self, format_name: str) -> str:
+        suffix = self._path.suffix.lower()
+        if suffix in {".m4v"}:
+            return ".mp4"
+        if suffix in {".m2ts", ".mts"}:
+            return ".ts"
+        if suffix in _SUPPORTED_SEGMENT_EXTENSIONS:
+            return suffix
+
+        for token in (item.strip().lower() for item in format_name.split(",")):
+            if token in _CONTAINER_EXTENSION_MAP:
+                return _CONTAINER_EXTENSION_MAP[token]
+        return ".mkv"
+
+    @staticmethod
+    def _build_safe_map_args(
+        streams: list[dict[str, Any]],
+        primary_video_index: int,
+        target_ext: str,
+    ) -> list[str]:
+        """Sélectionne uniquement les flux compatibles afin d'exclure data/tmcd/attached_pic."""
+        map_args: list[str] = ["-map", f"0:{primary_video_index}"]
+
+        for stream in streams:
+            stream_index = stream.get("index")
+            if stream_index is None:
+                continue
+            codec_type = stream.get("codec_type")
+            codec_name = str(stream.get("codec_name") or "").lower()
+
+            if codec_type == "audio":
+                map_args.extend(["-map", f"0:{stream_index}"])
+            elif codec_type == "subtitle":
+                if target_ext in {".mp4", ".mov"} and codec_name == "mov_text":
+                    map_args.extend(["-map", f"0:{stream_index}"])
+                elif target_ext == ".mkv" and codec_name in _MKV_COPY_SUBTITLE_CODECS:
+                    map_args.extend(["-map", f"0:{stream_index}"])
+
+        return map_args
+
+    @staticmethod
+    def _cleanup_partial_segments(workspace: Workspace, extension: str) -> None:
+        for partial in workspace.job_dir.glob(f"segment_*{extension}"):
+            if partial.is_file():
+                partial.unlink(missing_ok=True)
+
+    @staticmethod
+    def _cleanup_existing_segments(workspace: Workspace) -> None:
+        for existing in workspace.job_dir.glob("segment_*"):
+            if existing.is_file():
+                existing.unlink(missing_ok=True)
+
+    def _measure_segment_duration(self, segment_path: Path, fallback_duration: float) -> float:
+        try:
+            segment_probe = BaseVideo(
+                path=segment_path,
+                config=self._config,
+                runner=self._runner,
+            )._probe_json()
+        except InvalidMediaError:
+            return fallback_duration
+
+        format_duration = self._parse_positive_float(
+            (segment_probe.get("format") or {}).get("duration")
+        )
+        return format_duration if format_duration is not None else fallback_duration
+
+    def split(
+        self,
+        workspace: Workspace,
+        parts: PartSelection | None = None,
+    ) -> list[VideoSegment]:
+        """Découpe la vidéo en segments de X minutes et conserve les parties demandées."""
+        self._validate_file_constraints()
+        probe_data = self._probe_json()
+
+        streams = probe_data.get("streams") or []
+        if not isinstance(streams, list):
+            raise InvalidMediaError(f"Invalid streams list in ffprobe output for '{self._path}'")
+
+        primary_video = self._find_primary_video_stream(streams)
+        primary_video_index = primary_video.get("index")
+        if primary_video_index is None:
+            raise InvalidMediaError("Primary video stream is missing stream index")
+
+        duration = self._extract_duration_seconds(probe_data, primary_video)
+        if duration <= self._config.segment_seconds:
+            if parts is not None and not parts.select_indices(1):
+                raise MediaSplitError(
+                    f"Requested parts '{parts.raw_spec}' out of range (video has 1 part)"
+                )
+            return [
+                VideoSegment(
+                    path=self._path,
+                    config=self._config,
+                    runner=self._runner,
+                    index=0,
+                    duration_seconds=duration,
+                    is_temporary=False,
+                    parent_path=self._path,
+                )
+            ]
+
+        format_name = str((probe_data.get("format") or {}).get("format_name") or "")
+        self._ensure_segmentable_format(format_name)
+
+        target_ext = self._resolve_segment_extension(format_name)
+        workspace.prepare()
+        self._cleanup_existing_segments(workspace)
+        pattern = workspace.segment_pattern(extension=target_ext)
+        map_args = self._build_safe_map_args(streams, int(primary_video_index), target_ext)
+
+        ffmpeg_args = [
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(self._path),
+            *map_args,
+            "-c",
+            "copy",
+            "-f",
+            "segment",
+            "-segment_time",
+            str(self._config.segment_seconds),
+            "-reset_timestamps",
+            "1",
+            str(pattern),
+        ]
+
+        try:
+            result = self._runner.run_ffmpeg(
+                ffmpeg_args,
+                timeout_seconds=self._config.split_timeout_seconds,
+            )
+        except Exception:
+            self._cleanup_partial_segments(workspace, target_ext)
+            raise
+
+        if result.returncode != 0:
+            self._cleanup_partial_segments(workspace, target_ext)
+            details = result.stderr.strip() or f"exit code {result.returncode}"
+            raise MediaSplitError(f"Failed to split '{self._path}': {details}")
+
+        segment_files = sorted(workspace.job_dir.glob(f"segment_*{target_ext}"))
+        if not segment_files or any(seg_file.stat().st_size <= 0 for seg_file in segment_files):
+            self._cleanup_partial_segments(workspace, target_ext)
+            raise MediaSplitError(f"Segmentation produced invalid or empty output for '{self._path}'")
+
+        if parts is not None:
+            selected_indices = set(parts.select_indices(len(segment_files)))
+            if not selected_indices:
+                self._cleanup_partial_segments(workspace, target_ext)
+                raise MediaSplitError(
+                    f"Requested parts '{parts.raw_spec}' out of range (video has {len(segment_files)} parts)"
+                )
+        else:
+            selected_indices = set(range(len(segment_files)))
+
+        segments: list[VideoSegment] = []
+        remaining = duration
+        for idx, segment_file in enumerate(segment_files):
+            estimated = min(float(self._config.segment_seconds), max(remaining, 0.1))
+            remaining = max(0.0, remaining - estimated)
+            if idx not in selected_indices:
+                segment_file.unlink(missing_ok=True)
+                continue
+
+            seg_duration = self._measure_segment_duration(segment_file, fallback_duration=estimated)
+            segments.append(
+                VideoSegment(
+                    path=segment_file,
+                    config=self._config,
+                    runner=self._runner,
+                    index=idx,
+                    duration_seconds=seg_duration,
+                    is_temporary=True,
+                    parent_path=self._path,
+                )
+            )
+
+        return segments

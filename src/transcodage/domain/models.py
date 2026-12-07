@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import re
 
 
 class SubtitleCategory(str, Enum):
@@ -112,3 +113,66 @@ class MediaProfile:
     def is_muted(self) -> bool:
         """Retourne True si la vidéo ne contient aucune piste audio."""
         return len(self.audio_streams) == 0
+
+
+_PART_TOKEN_RANGE_RE = re.compile(r"^(\d*):(\d*)$")
+
+
+@dataclass(frozen=True)
+class PartSelection:
+    """Sélection de parties (1-indexées) à conserver lors d'un découpage."""
+
+    raw_spec: str
+    ranges: tuple[tuple[int, int | None], ...]
+
+    @classmethod
+    def parse(cls, spec: str) -> PartSelection:
+        """Parse une syntaxe du type '[1:2]', '1:2', '2:', ':3', '2' ou '1,3'."""
+        cleaned = spec.strip()
+        if cleaned.startswith("[") and cleaned.endswith("]"):
+            cleaned = cleaned[1:-1].strip()
+        if not cleaned:
+            raise ValueError("Part selection cannot be empty")
+
+        parsed_ranges: list[tuple[int, int | None]] = []
+        for token in (part.strip() for part in cleaned.split(",")):
+            if not token:
+                raise ValueError(f"Invalid empty token in part selection: '{spec}'")
+
+            range_match = _PART_TOKEN_RANGE_RE.match(token)
+            if range_match:
+                start_raw, end_raw = range_match.groups()
+                if not start_raw and not end_raw:
+                    raise ValueError(f"Invalid range ':' in part selection: '{spec}'")
+                start = int(start_raw) if start_raw else 1
+                end = int(end_raw) if end_raw else None
+                if start < 1 or (end is not None and end < 1):
+                    raise ValueError(f"Part numbers must start at 1: '{spec}'")
+                if end is not None and end < start:
+                    raise ValueError(f"Invalid descending range '{token}' in '{spec}'")
+                parsed_ranges.append((start, end))
+                continue
+
+            if token.isdigit():
+                part_num = int(token)
+                if part_num < 1:
+                    raise ValueError(f"Part numbers must start at 1: '{spec}'")
+                parsed_ranges.append((part_num, part_num))
+                continue
+
+            raise ValueError(f"Invalid part selection token '{token}' in '{spec}'")
+
+        return cls(raw_spec=spec, ranges=tuple(parsed_ranges))
+
+    def select_indices(self, total_parts: int) -> list[int]:
+        """Retourne les index 0-basés triés correspondant aux parties sélectionnées."""
+        if total_parts <= 0:
+            return []
+
+        selected: set[int] = set()
+        for start, end in self.ranges:
+            effective_end = total_parts if end is None else min(end, total_parts)
+            for part_num in range(start, effective_end + 1):
+                if 1 <= part_num <= total_parts:
+                    selected.add(part_num - 1)
+        return sorted(selected)

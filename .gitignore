@@ -181,3 +181,5 @@ cython_debug/
 .cursorindexingignore
 # video
 ./storage/*
+/storage/inputs
+/storage/segments

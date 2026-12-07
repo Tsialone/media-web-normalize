@@ -56,17 +56,17 @@ Objets collaborateurs :
 
 ## 2. Découpage sur `SourceVideo` (`SourceVideo.split`)
 
-- [ ] **Implémenter `SourceVideo.split(workspace: Workspace) -> list[VideoSegment]`**
-  - [ ] Contrôle préalable minimal : existence du fichier, taille `<= max_file_size_mb`, lecture rapide de la durée via `CommandRunner`.
-  - [ ] Si `duration <= X minutes` : retourner `[VideoSegment(..., index=0, is_temporary=False)]` pointant vers la source, sans copie inutile.
-  - [ ] Si `duration > X minutes` : découper en segments de `X` minutes dans `workspace` via `ffmpeg -f segment -segment_time <X*60> -reset_timestamps 1 -c copy`.
-  - [ ] Protéger le mapping contre les flux parasites (`data`, `tmcd`, etc.) qui peuvent faire échouer `-c copy`.
-  - [ ] Gérer les cas non segmentables directement en `-c copy` (ex. GIF / flux sans index) proprement sans crash silencieux.
-  - [ ] Retourner une liste ordonnée de `VideoSegment` (tous prêts pour `check_health()` et `extract_profile()` par héritage).
-- [ ] **Tests unitaires & d'intégration `SourceVideo.split`**
-  - [ ] Vidéo `< X` min (1 segment retourné, `is_temporary=False`).
-  - [ ] Vidéo `> X` min (N segments ordonnés créés dans le `Workspace`).
-  - [ ] Gestion d'erreur / timeout et nettoyage via `Workspace.cleanup()`.
+- [x] **Implémenter `SourceVideo.split(workspace: Workspace) -> list[VideoSegment]`**
+  - [x] Contrôle préalable minimal : existence du fichier, taille `<= max_file_size_mb`, lecture rapide de la durée via `CommandRunner`.
+  - [x] Si `duration <= X minutes` : retourner `[VideoSegment(..., index=0, is_temporary=False)]` pointant vers la source, sans copie inutile.
+  - [x] Si `duration > X minutes` : découper en segments de `X` minutes dans `workspace` via `ffmpeg -f segment -segment_time <X*60> -reset_timestamps 1 -c copy`.
+  - [x] Protéger le mapping contre les flux parasites (`data`, `tmcd`, etc.) qui peuvent faire échouer `-c copy`.
+  - [x] Gérer les cas non segmentables directement en `-c copy` (ex. GIF / flux sans index) proprement sans crash silencieux.
+  - [x] Retourner une liste ordonnée de `VideoSegment` (tous prêts pour `check_health()` et `extract_profile()` par héritage).
+- [x] **Tests unitaires & d'intégration `SourceVideo.split`**
+  - [x] Vidéo `< X` min (1 segment retourné, `is_temporary=False`).
+  - [x] Vidéo `> X` min (N segments ordonnés créés dans le `Workspace`).
+  - [x] Gestion d'erreur / timeout et nettoyage via `Workspace.cleanup()`.
 
 ---
 
