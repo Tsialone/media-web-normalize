@@ -10,15 +10,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain._profile_parser import MediaProfileParser
-from transcodage.domain.compatibility import CompatibilityMatrixReport, WebCompatibilityEvaluator
-from transcodage.domain.decision import (
-    NormalizationAction,
-    NormalizationPlan,
-    NormalizationPlanner,
-    NormalizationResult,
-)
-from transcodage.domain.exceptions import (
+from transcodage.domain.common.exceptions import (
     CommandTimeoutError,
     CorruptedMediaError,
     InvalidMediaError,
@@ -26,11 +18,22 @@ from transcodage.domain.exceptions import (
     ResourceLimitError,
     TranscodeError,
 )
-from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
+from transcodage.domain.media._profile_parser import MediaProfileParser
+from transcodage.domain.media.compatibility import (
+    CompatibilityMatrixReport,
+    WebCompatibilityEvaluator,
+)
+from transcodage.domain.media.decision import (
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
+)
+from transcodage.domain.media.models import HealthReport, MediaProfile, PartSelection
 
 if TYPE_CHECKING:
-    from transcodage.infrastructure.runner import CommandRunner
-    from transcodage.infrastructure.workspace import Workspace
+    from transcodage.infrastructure.media.runner import CommandRunner
+    from transcodage.infrastructure.media.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -569,8 +572,8 @@ class BaseVideo:
         on_progress: Callable[[float, str], None] | None = None,
     ) -> NormalizationResult:
         """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
-        from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
-        from transcodage.infrastructure.progress import LogProgressReporter
+        from transcodage.infrastructure.media.ffmpeg_builder import FFmpegCommandBuilder
+        from transcodage.infrastructure.media.progress import LogProgressReporter
 
         started_at = time.monotonic()
         input_size = self.size_bytes

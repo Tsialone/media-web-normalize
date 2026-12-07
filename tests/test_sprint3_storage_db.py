@@ -9,7 +9,7 @@ import unittest
 from sqlalchemy import inspect, text
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.exceptions import (
+from transcodage.domain.common import (
     AuthenticationError,
     DuplicateUserError,
     InvalidMediaError,
@@ -18,11 +18,13 @@ from transcodage.domain.exceptions import (
 )
 from transcodage.domain.jobs import JobStatus, TranscodeJob
 from transcodage.domain.users import User
-from transcodage.infrastructure.auth import PasswordHasher, TokenService
-from transcodage.infrastructure.database import DatabaseManager
-from transcodage.infrastructure.job_store import SQLAlchemyJobRepository
+from transcodage.infrastructure.persistence import (
+    DatabaseManager,
+    SQLAlchemyJobRepository,
+    SQLAlchemyUserRepository,
+)
+from transcodage.infrastructure.security import PasswordHasher, TokenService
 from transcodage.infrastructure.storage import LocalStorageBackend
-from transcodage.infrastructure.user_store import SQLAlchemyUserRepository
 
 
 class LocalStorageBackendTestCase(unittest.TestCase):

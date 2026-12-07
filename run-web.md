@@ -1,8 +1,8 @@
 # Guide Backend Web & API (`run-web.md`)
 
-> **État actuel (Sprints 3-1 & 3-2 terminés)** :
-> - **Disponible** : socle persistant backend (`LocalStorageBackend`, utilisateurs `User` + hachage `scrypt` + JWT HS256, ORM SQLAlchemy, migrations **Alembic**, dépôts `SQLAlchemyUserRepository` / `SQLAlchemyJobRepository`) et `TranscodeWorker` séquentiel (1 job à la fois, progression temps réel, purge des entrées et TTL).
-> - **À venir** : API REST FastAPI (3-3) et commandes `main.py serve` / `migrate` + Docker (3-4).
+> **État actuel (Sprints 3-1, 3-2 & 3-3 terminés)** :
+> - **Disponible** : socle persistant backend (`LocalStorageBackend`, `User`/JWT, ORM SQLAlchemy + **Alembic**), `TranscodeWorker` séquentiel (1 job à la fois + progression + purge TTL) et **API REST FastAPI** (`/health`, `/auth/*`, `/jobs/*`, Swagger `/docs`).
+> - **À venir** : commandes `main.py serve` / `migrate` + conteneurisation Docker (3-4).
 
 ---
 
@@ -32,10 +32,56 @@ Sur cette machine, les dépendances backend (`sqlalchemy`, `alembic`, `fastapi`,
 .\.venv\Scripts\python.exe -m unittest tests.test_worker -v
 ```
 
-### Suite complète (Sprints 1, 2, 3-1 et 3-2)
+### Tests ciblés Sprint 3-3 (API FastAPI, Auth JWT, isolation & upload/download)
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_api -v
+```
+
+### Suite complète (Sprints 1, 2, 3-1, 3-2 et 3-3)
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+---
+
+## 2bis. Lancer et tester l'API FastAPI en local (HTTP + Swagger)
+
+Démarrer le serveur API + Worker en local :
+
+```powershell
+.\.venv\Scripts\uvicorn.exe transcodage.api.app:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+- Documentation interactive Swagger : [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- Vérification de santé : `curl.exe http://127.0.0.1:8000/health`
+
+Scénario rapide en PowerShell (register → login → upload → progression → download → delete) :
+
+```powershell
+# 1. Créer un compte + récupérer le token JWT
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/register `
+  -ContentType "application/json" `
+  -Body '{"email":"user@example.com","username":"user1","password":"mon-password-123"}'
+
+$login = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/login `
+  -ContentType "application/json" `
+  -Body '{"email":"user@example.com","password":"mon-password-123"}'
+$token = $login.access_token
+
+# 2. Soumettre une vidéo (multipart)
+$job = curl.exe -s -X POST http://127.0.0.1:8000/jobs `
+  -H "Authorization: Bearer $token" `
+  -F "file=@storage/inputs/ma_video.mkv" `
+  -F "lang=fra" `
+  -F "device=cpu" | ConvertFrom-Json
+
+# 3. Suivre l'avancement
+Invoke-RestMethod -Headers @{ Authorization = "Bearer $token" } -Uri "http://127.0.0.1:8000/jobs/$($job.job_id)"
+
+# 4. Télécharger le MP4 final une fois status=completed
+curl.exe -L -H "Authorization: Bearer $token" "http://127.0.0.1:8000/jobs/$($job.job_id)/download" -o output.mp4
 ```
 
 ---

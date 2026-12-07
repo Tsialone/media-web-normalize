@@ -5,10 +5,10 @@ import logging
 from pathlib import Path
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
-from transcodage.domain.video import SourceVideo, VideoSegment
-from transcodage.infrastructure.runner import CommandRunner
-from transcodage.infrastructure.workspace import Workspace
+from transcodage.domain.media.models import HealthReport, MediaProfile, PartSelection
+from transcodage.domain.media.video import SourceVideo, VideoSegment
+from transcodage.infrastructure.media.runner import CommandRunner
+from transcodage.infrastructure.media.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 

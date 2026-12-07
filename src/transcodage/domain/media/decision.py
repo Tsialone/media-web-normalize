@@ -6,12 +6,12 @@ import logging
 from pathlib import Path
 
 from transcodage.config.settings import WebCompatibilityCriteria
-from transcodage.domain.compatibility import (
+from transcodage.domain.media.compatibility import (
     CompatibilityMatrixReport,
     RequirementCheck,
     WebCompatibilityEvaluator,
 )
-from transcodage.domain.models import HealthReport, MediaProfile
+from transcodage.domain.media.models import HealthReport, MediaProfile
 
 logger = logging.getLogger(__name__)
 

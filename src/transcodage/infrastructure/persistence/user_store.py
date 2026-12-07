@@ -5,9 +5,9 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from transcodage.domain.exceptions import DuplicateUserError
+from transcodage.domain.common.exceptions import DuplicateUserError
 from transcodage.domain.users import User
-from transcodage.infrastructure.database import DatabaseManager, UserRecord, ensure_utc
+from transcodage.infrastructure.persistence.database import DatabaseManager, UserRecord, ensure_utc
 
 logger = logging.getLogger(__name__)
 

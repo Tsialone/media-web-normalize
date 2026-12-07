@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from transcodage.config.settings import WebCompatibilityCriteria
-from transcodage.domain.models import AudioStreamInfo, MediaProfile
+from transcodage.domain.media.models import AudioStreamInfo, MediaProfile
 
 logger = logging.getLogger(__name__)
 

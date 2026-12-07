@@ -1,5 +1,6 @@
 """Package principal du pipeline de normalisation vidéo web."""
 
+from transcodage.api import AppContainer, create_app
 from transcodage.config import PipelineConfig, WebCompatibilityCriteria
 from transcodage.domain import (
     AudioStreamInfo,
@@ -16,7 +17,12 @@ from transcodage.domain import (
     HealthReport,
     InvalidMediaError,
     JobNotFoundError,
+    JobParameters,
+    JobQueueNotifier,
+    JobReadStore,
+    JobStateConflictError,
     JobStatus,
+    JobWriteStore,
     MediaProfile,
     MediaSplitError,
     NormalizationAction,
@@ -24,6 +30,7 @@ from transcodage.domain import (
     NormalizationPlanner,
     NormalizationResult,
     PartSelection,
+    PasswordHasherPort,
     RequirementCheck,
     RequirementSeverity,
     RequirementStatus,
@@ -31,13 +38,16 @@ from transcodage.domain import (
     SourceVideo,
     SubtitleCategory,
     SubtitleStreamInfo,
+    TokenServicePort,
     TranscodeError,
     TranscodeJob,
     User,
+    UserRepository,
     VideoSegment,
     VideoStreamInfo,
     VideoTransform,
     WebCompatibilityEvaluator,
+    WorkerJobStore,
 )
 from transcodage.infrastructure import (
     CommandResult,
@@ -62,11 +72,14 @@ from transcodage.pipeline import (
     NormalizationPipeline,
     SegmentInspection,
 )
+from transcodage.services import AuthService, JobService
 from transcodage.worker import TranscodeWorker
 
 __all__ = [
+    "AppContainer",
     "AudioStreamInfo",
     "AudioTransform",
+    "AuthService",
     "AuthenticationError",
     "AuthorizationError",
     "BaseVideo",
@@ -86,7 +99,13 @@ __all__ = [
     "InspectionResult",
     "InvalidMediaError",
     "JobNotFoundError",
+    "JobParameters",
+    "JobQueueNotifier",
+    "JobReadStore",
+    "JobService",
+    "JobStateConflictError",
     "JobStatus",
+    "JobWriteStore",
     "LocalStorageBackend",
     "LogProgressReporter",
     "LoggingConfigurator",
@@ -99,6 +118,7 @@ __all__ = [
     "NormalizationResult",
     "PartSelection",
     "PasswordHasher",
+    "PasswordHasherPort",
     "PipelineConfig",
     "RequirementCheck",
     "RequirementSeverity",
@@ -113,14 +133,18 @@ __all__ = [
     "SubtitleCategory",
     "SubtitleStreamInfo",
     "TokenService",
+    "TokenServicePort",
     "TranscodeError",
     "TranscodeJob",
     "TranscodeWorker",
     "User",
+    "UserRepository",
     "VideoSegment",
     "VideoStreamInfo",
     "VideoTransform",
     "WebCompatibilityCriteria",
     "WebCompatibilityEvaluator",
+    "WorkerJobStore",
     "Workspace",
+    "create_app",
 ]

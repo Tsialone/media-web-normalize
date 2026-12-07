@@ -108,7 +108,7 @@ class DatabaseManager:
         self._alembic_ini_path = (
             Path(alembic_ini_path)
             if alembic_ini_path is not None
-            else Path(__file__).resolve().parents[3] / "alembic.ini"
+            else self._discover_alembic_ini()
         )
         self._ensure_sqlite_parent_dir()
         self._engine = self._create_engine()
@@ -117,6 +117,14 @@ class DatabaseManager:
             expire_on_commit=False,
             autoflush=False,
         )
+
+    @staticmethod
+    def _discover_alembic_ini() -> Path:
+        for parent in Path(__file__).resolve().parents:
+            candidate = parent / "alembic.ini"
+            if candidate.is_file():
+                return candidate
+        return Path(__file__).resolve().parents[4] / "alembic.ini"
 
     @property
     def engine(self) -> Engine:

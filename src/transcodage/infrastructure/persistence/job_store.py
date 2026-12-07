@@ -5,11 +5,11 @@ import logging
 from pathlib import Path
 import threading
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
-from transcodage.domain.exceptions import JobNotFoundError
+from transcodage.domain.common.exceptions import JobNotFoundError
 from transcodage.domain.jobs import JobStatus, TranscodeJob
-from transcodage.infrastructure.database import (
+from transcodage.infrastructure.persistence.database import (
     DatabaseManager,
     TranscodeJobRecord,
     ensure_utc,
@@ -176,6 +176,18 @@ class SQLAlchemyJobRepository:
                 .limit(limit)
             ).all()
             return [self._to_domain(record) for record in records]
+
+    def count_by_status(self) -> dict[JobStatus, int]:
+        """Retourne le nombre de jobs par statut."""
+        counts: dict[JobStatus, int] = {status: 0 for status in JobStatus}
+        with self._db.session_scope() as session:
+            rows = session.execute(
+                select(TranscodeJobRecord.status, func.count(TranscodeJobRecord.job_id))
+                .group_by(TranscodeJobRecord.status)
+            ).all()
+            for raw_status, total in rows:
+                counts[JobStatus(raw_status)] = int(total)
+        return counts
 
     def recover_interrupted_jobs(self) -> int:
         """Remet en `PENDING` les jobs restés `RUNNING` après un arrêt brutal."""

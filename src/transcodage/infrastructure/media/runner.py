@@ -8,8 +8,8 @@ import threading
 import time
 from typing import Protocol
 
-from transcodage.domain.exceptions import CommandTimeoutError, TranscodeError
-from transcodage.infrastructure.progress import FFmpegProgress
+from transcodage.domain.common.exceptions import CommandTimeoutError, TranscodeError
+from transcodage.infrastructure.media.progress import FFmpegProgress
 
 logger = logging.getLogger(__name__)
 

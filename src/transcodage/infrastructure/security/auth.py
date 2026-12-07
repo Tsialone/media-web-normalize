@@ -8,7 +8,7 @@ import json
 import secrets
 from typing import Any
 
-from transcodage.domain.exceptions import AuthenticationError
+from transcodage.domain.common.exceptions import AuthenticationError
 
 
 class PasswordHasher:

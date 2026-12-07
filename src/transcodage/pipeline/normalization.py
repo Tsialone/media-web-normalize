@@ -7,14 +7,14 @@ import shutil
 import time
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.decision import NormalizationResult
-from transcodage.domain.exceptions import CorruptedMediaError, TranscodeError
-from transcodage.domain.models import PartSelection
-from transcodage.domain.video import BaseVideo, SourceVideo
-from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
-from transcodage.infrastructure.progress import LogProgressReporter
-from transcodage.infrastructure.runner import CommandRunner
-from transcodage.infrastructure.workspace import Workspace
+from transcodage.domain.common.exceptions import CorruptedMediaError, TranscodeError
+from transcodage.domain.media.decision import NormalizationResult
+from transcodage.domain.media.models import PartSelection
+from transcodage.domain.media.video import BaseVideo, SourceVideo
+from transcodage.infrastructure.media.ffmpeg_builder import FFmpegCommandBuilder
+from transcodage.infrastructure.media.progress import LogProgressReporter
+from transcodage.infrastructure.media.runner import CommandRunner
+from transcodage.infrastructure.media.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 

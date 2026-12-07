@@ -5,17 +5,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.decision import (
+from transcodage.domain.common.exceptions import ResourceLimitError
+from transcodage.domain.media.decision import (
     AudioTransform,
     NormalizationAction,
     NormalizationPlan,
     VideoTransform,
 )
-from transcodage.domain.exceptions import ResourceLimitError
-from transcodage.domain.models import MediaProfile
+from transcodage.domain.media.models import MediaProfile
 
 if TYPE_CHECKING:
-    from transcodage.infrastructure.runner import CommandRunner
+    from transcodage.infrastructure.media.runner import CommandRunner
 
 logger = logging.getLogger(__name__)
 

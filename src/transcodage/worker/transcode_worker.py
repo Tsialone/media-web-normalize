@@ -8,17 +8,16 @@ import threading
 import time
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.exceptions import (
+from transcodage.domain.common import (
     CorruptedMediaError,
     InvalidMediaError,
     ResourceLimitError,
+    StorageBackend,
 )
-from transcodage.domain.jobs import JobStatus, TranscodeJob
-from transcodage.domain.models import PartSelection
-from transcodage.infrastructure.database import utcnow
-from transcodage.infrastructure.job_store import SQLAlchemyJobRepository
-from transcodage.infrastructure.runner import CommandRunner, SubprocessMediaRunner
-from transcodage.infrastructure.storage import StorageBackend
+from transcodage.domain.jobs import JobStatus, TranscodeJob, WorkerJobStore
+from transcodage.domain.media.models import PartSelection
+from transcodage.infrastructure.media.runner import CommandRunner, SubprocessMediaRunner
+from transcodage.infrastructure.persistence.database import utcnow
 from transcodage.pipeline.normalization import NormalizationPipeline
 
 logger = logging.getLogger(__name__)
@@ -30,7 +29,7 @@ class TranscodeWorker:
     def __init__(
         self,
         config: PipelineConfig,
-        job_store: SQLAlchemyJobRepository,
+        job_store: WorkerJobStore,
         storage: StorageBackend,
         runner: CommandRunner | None = None,
         *,

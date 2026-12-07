@@ -39,3 +39,7 @@ class DuplicateUserError(TranscodeError):
 
 class JobNotFoundError(TranscodeError):
     """Levée lorsqu'un job demandé est introuvable."""
+
+
+class JobStateConflictError(TranscodeError):
+    """Levée lorsqu'une opération est incompatible avec l'état courant du job."""

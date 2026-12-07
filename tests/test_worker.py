@@ -10,23 +10,25 @@ import time
 import unittest
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.compatibility import CompatibilityMatrixReport
-from transcodage.domain.decision import (
+from transcodage.domain.common import CorruptedMediaError
+from transcodage.domain.jobs import JobStatus, TranscodeJob
+from transcodage.domain.media import (
     AudioTransform,
+    CompatibilityMatrixReport,
+    HealthReport,
     NormalizationAction,
     NormalizationPlan,
     NormalizationResult,
     VideoTransform,
 )
-from transcodage.domain.exceptions import CorruptedMediaError
-from transcodage.domain.jobs import JobStatus, TranscodeJob
-from transcodage.domain.models import HealthReport
 from transcodage.domain.users import User
-from transcodage.infrastructure.database import DatabaseManager
-from transcodage.infrastructure.job_store import SQLAlchemyJobRepository
-from transcodage.infrastructure.runner import SubprocessMediaRunner
+from transcodage.infrastructure.media import SubprocessMediaRunner
+from transcodage.infrastructure.persistence import (
+    DatabaseManager,
+    SQLAlchemyJobRepository,
+    SQLAlchemyUserRepository,
+)
 from transcodage.infrastructure.storage import LocalStorageBackend
-from transcodage.infrastructure.user_store import SQLAlchemyUserRepository
 from transcodage.worker.transcode_worker import TranscodeWorker
 
 

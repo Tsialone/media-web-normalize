@@ -53,24 +53,24 @@
 
 ## 3-3. API FastAPI (`src/transcodage/api/`)
 
-- [ ] **Dépendances & Schémas DTO (`api/schemas.py`)**
-  - [ ] Ajouter `fastapi`, `uvicorn[standard]`, `python-multipart`, `httpx` (pour tests) dans `pyproject.toml`.
-  - [ ] DTOs Pydantic : `RegisterRequest`, `LoginRequest`, `TokenResponse`, `UserResponse`, `JobCreateResponse`, `JobStatusResponse`, `JobListResponse`, `HealthCheckResponse`.
-- [ ] **Routes Auth & Jobs (`api/app.py`)**
-  - [ ] `GET /health` : état du service, disponibilité `ffmpeg`/`ffprobe`, profondeur de la file.
-  - [ ] `POST /auth/register` : création de compte (201) avec vérification unicité email/username.
-  - [ ] `POST /auth/login` : vérification mot de passe → retourne JWT Bearer.
-  - [ ] `GET /auth/me` : profil de l'utilisateur authentifié.
-  - [ ] `POST /jobs` *(authentifié)* : upload multipart streamé + paramètres (`lang`, `device`, `preset`, `crf`, `minutes`, `parts`) → crée `TranscodeJob(user_id=current_user.user_id)` → `202 Accepted`.
-  - [ ] `GET /jobs` *(authentifié)* : liste les jobs de l'utilisateur courant.
-  - [ ] `GET /jobs/{job_id}` *(authentifié, propriétaire uniquement)* : statut, progression temps réel (`progress_percent`, `progress_label`), action, score Web, tailles, erreur.
-  - [ ] `GET /jobs/{job_id}/download` *(authentifié, propriétaire uniquement)* : téléchargement streamé (`FileResponse` avec HTTP Range) du MP4 si `COMPLETED`.
-  - [ ] `DELETE /jobs/{job_id}` *(authentifié, propriétaire uniquement)* : suppression explicite du job et de ses fichiers.
-  - [ ] Lifespan FastAPI : initialise `SQLiteUserStore` + `SQLiteJobStore`, démarre `TranscodeWorker` et la purge TTL, arrête proprement au shutdown.
-- [ ] **Tests API FastAPI (`tests/test_api.py`)**
-  - [ ] Register / Login / `/auth/me` / accès refusé sans token (`401`).
-  - [ ] Isolation propriétaire : utilisateur B ne peut ni lire, ni télécharger, ni supprimer un job de utilisateur A (`403`/`404`).
-  - [ ] Flux complet `POST /jobs` → `GET /jobs/{id}` → `GET /jobs/{id}/download` → `DELETE /jobs/{id}`.
+- [x] **Dépendances & Schémas DTO (`api/schemas.py`)**
+  - [x] Ajouter `fastapi`, `uvicorn`, `python-multipart`, `httpx` (pour tests) dans `pyproject.toml`.
+  - [x] DTOs Pydantic : `RegisterRequest`, `LoginRequest`, `TokenResponse`, `UserResponse`, `JobCreateResponse`, `JobStatusResponse`, `JobListResponse`, `HealthCheckResponse`.
+- [x] **Routes Auth & Jobs (`api/app.py`)**
+  - [x] `GET /health` : état du service, disponibilité `ffmpeg`/`ffprobe`, profondeur de la file.
+  - [x] `POST /auth/register` : création de compte (201) avec vérification unicité email/username.
+  - [x] `POST /auth/login` : vérification mot de passe → retourne JWT Bearer.
+  - [x] `GET /auth/me` : profil de l'utilisateur authentifié.
+  - [x] `POST /jobs` *(authentifié)* : upload multipart streamé + paramètres (`lang`, `device`, `preset`, `crf`, `minutes`, `parts`) → crée `TranscodeJob(user_id=current_user.user_id)` → `202 Accepted`.
+  - [x] `GET /jobs` *(authentifié)* : liste les jobs de l'utilisateur courant.
+  - [x] `GET /jobs/{job_id}` *(authentifié, propriétaire uniquement)* : statut, progression temps réel (`progress_percent`, `progress_label`), action, score Web, tailles, erreur.
+  - [x] `GET /jobs/{job_id}/download` *(authentifié, propriétaire uniquement)* : téléchargement streamé (`FileResponse` avec HTTP Range) du MP4 si `COMPLETED`.
+  - [x] `DELETE /jobs/{job_id}` *(authentifié, propriétaire uniquement)* : suppression explicite du job et de ses fichiers.
+  - [x] Lifespan FastAPI : initialise `SQLAlchemyUserRepository` + `SQLAlchemyJobRepository`, démarre `TranscodeWorker` et la purge TTL, arrête proprement au shutdown.
+- [x] **Tests API FastAPI (`tests/test_api.py`)**
+  - [x] Register / Login / `/auth/me` / accès refusé sans token (`401`).
+  - [x] Isolation propriétaire : utilisateur B ne peut ni lire, ni télécharger, ni supprimer un job de utilisateur A (`403`/`404`).
+  - [x] Flux complet `POST /jobs` → `GET /jobs/{id}` → `GET /jobs/{id}/download` (dont HTTP Range) → `DELETE /jobs/{id}`.
 
 ---
 

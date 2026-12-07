@@ -1,22 +1,7 @@
-"""Modèles et entités du domaine vidéo."""
+"""Modèles, invariants, ports et entités du domaine."""
 
-from transcodage.domain.compatibility import (
-    CompatibilityLevel,
-    CompatibilityMatrixReport,
-    RequirementCheck,
-    RequirementSeverity,
-    RequirementStatus,
-    WebCompatibilityEvaluator,
-)
-from transcodage.domain.decision import (
-    AudioTransform,
-    NormalizationAction,
-    NormalizationPlan,
-    NormalizationPlanner,
-    NormalizationResult,
-    VideoTransform,
-)
-from transcodage.domain.exceptions import (
+from transcodage.domain.auth import PasswordHasherPort, TokenServicePort
+from transcodage.domain.common import (
     AuthenticationError,
     AuthorizationError,
     CommandTimeoutError,
@@ -24,23 +9,47 @@ from transcodage.domain.exceptions import (
     DuplicateUserError,
     InvalidMediaError,
     JobNotFoundError,
+    JobStateConflictError,
     MediaSplitError,
     ResourceLimitError,
+    StorageBackend,
     TranscodeError,
 )
-from transcodage.domain.jobs import JobStatus, TranscodeJob
-from transcodage.domain.models import (
+from transcodage.domain.jobs import (
+    JobParameters,
+    JobQueueNotifier,
+    JobReadStore,
+    JobStatus,
+    JobWriteStore,
+    TranscodeJob,
+    WorkerJobStore,
+)
+from transcodage.domain.media import (
     AudioStreamInfo,
+    AudioTransform,
+    BaseVideo,
+    CompatibilityLevel,
+    CompatibilityMatrixReport,
     ContainerInfo,
     HealthReport,
     MediaProfile,
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
     PartSelection,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
+    SourceVideo,
     SubtitleCategory,
     SubtitleStreamInfo,
+    VideoSegment,
     VideoStreamInfo,
+    VideoTransform,
+    WebCompatibilityEvaluator,
 )
-from transcodage.domain.users import User
-from transcodage.domain.video import BaseVideo, SourceVideo, VideoSegment
+from transcodage.domain.users import User, UserRepository
 
 __all__ = [
     "AudioStreamInfo",
@@ -57,7 +66,12 @@ __all__ = [
     "HealthReport",
     "InvalidMediaError",
     "JobNotFoundError",
+    "JobParameters",
+    "JobQueueNotifier",
+    "JobReadStore",
+    "JobStateConflictError",
     "JobStatus",
+    "JobWriteStore",
     "MediaProfile",
     "MediaSplitError",
     "NormalizationAction",
@@ -65,18 +79,23 @@ __all__ = [
     "NormalizationPlanner",
     "NormalizationResult",
     "PartSelection",
+    "PasswordHasherPort",
     "RequirementCheck",
     "RequirementSeverity",
     "RequirementStatus",
     "ResourceLimitError",
     "SourceVideo",
+    "StorageBackend",
     "SubtitleCategory",
     "SubtitleStreamInfo",
+    "TokenServicePort",
     "TranscodeError",
     "TranscodeJob",
     "User",
+    "UserRepository",
     "VideoSegment",
     "VideoStreamInfo",
     "VideoTransform",
     "WebCompatibilityEvaluator",
+    "WorkerJobStore",
 ]

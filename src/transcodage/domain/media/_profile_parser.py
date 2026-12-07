@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 from typing import Any
 
-from transcodage.domain.models import (
+from transcodage.domain.media.models import (
     AudioStreamInfo,
     ContainerInfo,
     MediaProfile,
