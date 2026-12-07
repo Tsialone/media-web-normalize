@@ -113,9 +113,9 @@ class SkeletonArchitectureTests(unittest.TestCase):
             source.split(workspace)
         health_report = segment.check_health()
         self.assertFalse(health_report.is_healthy)
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(InvalidMediaError):
             segment.extract_profile()
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(InvalidMediaError):
             pipeline.inspect(source.path)
 
 

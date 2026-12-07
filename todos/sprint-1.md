@@ -88,26 +88,26 @@ Objets collaborateurs :
 
 ## 4. Extraction des points clés sur `BaseVideo` (`BaseVideo.extract_profile`)
 
-- [ ] **Implémenter `BaseVideo.extract_profile() -> MediaProfile` dans la classe mère**
-  - [ ] Exécuter `ffprobe` JSON (`-show_format -show_streams`) via `CommandRunner` et hydrater les objets métier :
-  - [ ] **Conteneur (`ContainerInfo`)** : `format_name`, `duration`, `size`, `bit_rate`, détection position `moov` si MP4, présence de flux annexes (`data`, `tmcd`, `attached_pic`) et métadonnées sensibles (GPS, tags appareil).
-  - [ ] **Flux Vidéo principal (`VideoStreamInfo`)** :
+- [x] **Implémenter `BaseVideo.extract_profile() -> MediaProfile` dans la classe mère**
+  - [x] Exécuter `ffprobe` JSON (`-show_format -show_streams`) via `CommandRunner` et hydrater les objets métier :
+  - [x] **Conteneur (`ContainerInfo`)** : `format_name`, `duration`, `size`, `bit_rate`, détection position `moov` si MP4, présence de flux annexes (`data`, `tmcd`, `attached_pic`) et métadonnées sensibles (GPS, tags appareil).
+  - [x] **Flux Vidéo principal (`VideoStreamInfo`)** :
     - `codec_name`, `profile`, `level`, `bit_rate`
     - `width`, `height`, extraction `rotation` (`displaymatrix` / tag `rotate`), orientation réelle (portrait vs paysage)
     - `sample_aspect_ratio` (`SAR`) et `display_aspect_ratio` (`DAR`)
     - `pix_fmt`, profondeur de bits (8-bit vs 10-bit), détection canal alpha (`rgba`, `yuva420p`, `pal8`)
     - `r_frame_rate` vs `avg_frame_rate` → détection **CFR vs VFR** et FPS effectif
     - Colorimétrie (`color_space`, `color_transfer`, `color_primaries`, `color_range`) → détection **SDR `bt709` vs HDR** (PQ, HLG, Dolby Vision) et plage (`tv` vs `pc`)
-  - [ ] **Flux Audio (`list[AudioStreamInfo]`)** :
+  - [x] **Flux Audio (`list[AudioStreamInfo]`)** :
     - Gestion explicite de `0` piste (vidéo muette) jusqu'à `N` pistes
     - `index`, `codec_name`, `sample_rate`, `channels`, `channel_layout`, `bit_rate`, `language`, `disposition` (`default`, `forced`, `commentary`)
-  - [ ] **Flux Sous-titres (`list[SubtitleStreamInfo]`)** :
+  - [x] **Flux Sous-titres (`list[SubtitleStreamInfo]`)** :
     - `index`, `codec_name`, catégorisation **texte** (`subrip`, `ass`, `webvtt`, `mov_text`) vs **bitmap** (`hdmv_pgs_subtitle`, `dvd_subtitle`), `language`, `disposition`
-  - [ ] Retourner `MediaProfile` prêt à alimenter le futur moteur de décision (Sprint 2).
-- [ ] **Tests `BaseVideo.extract_profile`**
-  - [ ] Vidéo standard MP4 H.264 + AAC.
-  - [ ] Vidéo mobile portrait avec métadonnée de rotation et HDR/10-bit.
-  - [ ] Vidéo muette / VFR / multi-audio + sous-titres.
+  - [x] Retourner `MediaProfile` prêt à alimenter le futur moteur de décision (Sprint 2).
+- [x] **Tests `BaseVideo.extract_profile`**
+  - [x] Vidéo standard MP4 H.264 + AAC.
+  - [x] Vidéo mobile portrait avec métadonnée de rotation et HDR/10-bit.
+  - [x] Vidéo muette / VFR / multi-audio + sous-titres.
 
 ---
 

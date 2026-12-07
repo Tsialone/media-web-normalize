@@ -16,7 +16,7 @@ if str(_ROOT_DIR / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT_DIR / "src"))
 
 from main import TranscodeCLI  # noqa: E402
-from transcodage import CommandResult  # noqa: E402
+from transcodage import CommandResult, InspectionPipeline, PipelineConfig  # noqa: E402
 
 
 class FakeCLIRunner:
@@ -105,6 +105,38 @@ class TranscodeCLITests(unittest.TestCase):
         output = stdout.getvalue()
         self.assertIn("Parties conservées : 1", output)
         self.assertIn("[Santé - Partie 1] SAINE", output)
+
+    def test_cli_inspect_human_and_json_and_pipeline(self) -> None:
+        cli = TranscodeCLI(runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}))
+
+        stdout_human = io.StringIO()
+        with redirect_stdout(stdout_human):
+            code_human = cli.run(["inspect", str(self.video_path), "--minutes", "1"])
+
+        self.assertEqual(code_human, 0)
+        human_out = stdout_human.getvalue()
+        self.assertIn("Inspection complète", human_out)
+        self.assertIn("[Conteneur] mp4", human_out)
+        self.assertIn("[Vidéo] h264 1280x720", human_out)
+
+        stdout_json = io.StringIO()
+        with redirect_stdout(stdout_json):
+            code_json = cli.run(["inspect", str(self.video_path), "--minutes", "1", "--json"])
+
+        self.assertEqual(code_json, 0)
+        parsed = json.loads(stdout_json.getvalue())
+        self.assertEqual(len(parsed["segments"]), 1)
+        self.assertTrue(parsed["segments"][0]["health"]["is_healthy"])
+        self.assertEqual(parsed["segments"][0]["profile"]["video"]["codec_name"], "h264")
+
+        pipeline = InspectionPipeline(
+            config=PipelineConfig(default_segments_dir=self.root / "segments"),
+            runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}),
+        )
+        result = pipeline.inspect(self.video_path, job_id="pipe-test")
+        self.assertEqual(len(result.segments), 1)
+        self.assertIsNotNone(result.segments[0].profile)
+        self.assertFalse((self.root / "segments" / "pipe-test").exists())
 
 
 if __name__ == "__main__":

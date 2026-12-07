@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
+import json
 from pathlib import Path
 import sys
 
@@ -11,6 +13,9 @@ if str(_SRC_DIR) not in sys.path:
 from transcodage import (  # noqa: E402
     CommandRunner,
     HealthReport,
+    InspectionPipeline,
+    InspectionResult,
+    MediaProfile,
     PartSelection,
     PipelineConfig,
     SourceVideo,
@@ -34,9 +39,37 @@ class TranscodeCLI:
         handlers = {
             "split": self._handle_split,
             "check": self._handle_check,
+            "inspect": self._handle_inspect,
         }
-        handler = handlers[args.command]
-        return handler(args)
+        return handlers[args.command](args)
+
+    @staticmethod
+    def _add_segment_options(subparser: argparse.ArgumentParser) -> None:
+        subparser.add_argument(
+            "video",
+            help="Nom du fichier dans storage/inputs/ ou chemin complet",
+        )
+        subparser.add_argument(
+            "--minutes",
+            type=int,
+            default=PipelineConfig().segment_minutes,
+            help="Durée maximale d'un segment en minutes (défaut: 5)",
+        )
+        subparser.add_argument(
+            "--parts",
+            default=None,
+            help="Parties à conserver (1-indexé), ex: '[1:2]', '1:2', '2:', ':2', '2', '1,3'",
+        )
+        subparser.add_argument(
+            "--job-id",
+            default=None,
+            help="Nom personnalisé du dossier dans storage/segments/ (défaut: nom du fichier)",
+        )
+        subparser.add_argument(
+            "--cleanup",
+            action="store_true",
+            help="Supprimer les segments temporaires après exécution",
+        )
 
     def _build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
@@ -49,35 +82,11 @@ class TranscodeCLI:
             "split",
             help="Découper une vidéo en segments de X minutes",
         )
-        split_parser.add_argument(
-            "video",
-            help="Nom du fichier dans storage/inputs/ ou chemin complet",
-        )
-        split_parser.add_argument(
-            "--minutes",
-            type=int,
-            default=PipelineConfig().segment_minutes,
-            help="Durée maximale d'un segment en minutes (défaut: 5)",
-        )
-        split_parser.add_argument(
-            "--parts",
-            default=None,
-            help="Parties à conserver (1-indexé), ex: '[1:2]', '1:2', '2:', ':2', '2', '1,3'",
-        )
-        split_parser.add_argument(
-            "--job-id",
-            default=None,
-            help="Nom personnalisé du dossier dans storage/segments/ (défaut: nom du fichier)",
-        )
+        self._add_segment_options(split_parser)
         split_parser.add_argument(
             "--check",
             action="store_true",
             help="Vérifier aussi la santé de chaque segment conservé",
-        )
-        split_parser.add_argument(
-            "--cleanup",
-            action="store_true",
-            help="Supprimer les segments temporaires après exécution",
         )
 
         check_parser = subparsers.add_parser(
@@ -93,6 +102,18 @@ class TranscodeCLI:
             type=int,
             default=PipelineConfig().health_timeout_seconds,
             help="Timeout de vérification ffmpeg en secondes (défaut: 120)",
+        )
+
+        inspect_parser = subparsers.add_parser(
+            "inspect",
+            help="Exécuter le pipeline complet (split + santé + extraction des points clés)",
+        )
+        self._add_segment_options(inspect_parser)
+        inspect_parser.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            help="Afficher le résultat complet au format JSON",
         )
 
         return parser
@@ -117,6 +138,12 @@ class TranscodeCLI:
         return candidate
 
     @staticmethod
+    def _parse_segment_config(args: argparse.Namespace) -> tuple[PipelineConfig, PartSelection | None]:
+        config = PipelineConfig(segment_minutes=args.minutes)
+        part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
+        return config, part_selection
+
+    @staticmethod
     def _print_health_report(label: str, report: HealthReport) -> None:
         status = "SAINE" if report.is_healthy else "NON SAINE"
         video_flag = "oui" if report.has_video_stream else "non"
@@ -129,10 +156,59 @@ class TranscodeCLI:
         for error in report.errors:
             print(f"    x Erreur : {error}")
 
+    @staticmethod
+    def _print_media_profile(profile: MediaProfile) -> None:
+        c = profile.container
+        v = profile.video
+        faststart = "oui" if c.has_faststart is True else ("non" if c.has_faststart is False else "n/a")
+        print(
+            f"  [Conteneur] {c.format_name} | durée={c.duration_seconds:.2f}s "
+            f"| taille={c.size_bytes} o | faststart={faststart} "
+            f"| métadonnées_sensibles={'oui' if c.has_sensitive_metadata else 'non'}"
+        )
+        print(
+            f"  [Vidéo] {v.codec_name} {v.width}x{v.height} @ {v.fps:.2f}fps "
+            f"({'VFR' if v.is_vfr else 'CFR'}) | {v.pix_fmt or '?'} ({v.bit_depth}-bit) "
+            f"| rotation={v.rotation}° ({'portrait' if v.is_portrait else 'paysage'}) "
+            f"| HDR={'oui' if v.is_hdr else 'non'} | alpha={'oui' if v.has_alpha else 'non'}"
+        )
+        if profile.is_muted:
+            print("  [Audio] aucune piste (vidéo muette)")
+        else:
+            for audio in profile.audio_streams:
+                lang = audio.language or "und"
+                print(
+                    f"  [Audio #{audio.index}] {audio.codec_name} | {audio.sample_rate or '?'}Hz "
+                    f"| canaux={audio.channels or '?'} | lang={lang} | default={audio.is_default}"
+                )
+        for sub in profile.subtitle_streams:
+            lang = sub.language or "und"
+            print(
+                f"  [Sous-titre #{sub.index}] {sub.codec_name} ({sub.category.value}) "
+                f"| lang={lang} | default={sub.is_default}"
+            )
+
+    @staticmethod
+    def _serialize_inspection(result: InspectionResult) -> str:
+        payload = {
+            "source_path": str(result.source_path),
+            "segments": [
+                {
+                    "index": item.segment.index,
+                    "path": str(item.segment.path),
+                    "duration_seconds": item.segment.duration_seconds,
+                    "is_temporary": item.segment.is_temporary,
+                    "health": asdict(item.health),
+                    "profile": asdict(item.profile) if item.profile is not None else None,
+                }
+                for item in result.segments
+            ],
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+
     def _handle_split(self, args: argparse.Namespace) -> int:
         try:
-            config = PipelineConfig(segment_minutes=args.minutes)
-            part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
+            config, part_selection = self._parse_segment_config(args)
         except ValueError as exc:
             print(f"Erreur de paramètre : {exc}", file=sys.stderr)
             return 1
@@ -186,6 +262,46 @@ class TranscodeCLI:
         print(f"Vérification : {video.path}")
         self._print_health_report(video.path.name, report)
         return 0 if report.is_healthy else 1
+
+    def _handle_inspect(self, args: argparse.Namespace) -> int:
+        try:
+            config, part_selection = self._parse_segment_config(args)
+        except ValueError as exc:
+            print(f"Erreur de paramètre : {exc}", file=sys.stderr)
+            return 1
+
+        input_path = self._resolve_input_path(args.video, config)
+        runner = self._create_runner(config)
+        pipeline = InspectionPipeline(config=config, runner=runner)
+
+        try:
+            result = pipeline.inspect(
+                input_path=input_path,
+                parts=part_selection,
+                job_id=args.job_id,
+                cleanup=args.cleanup,
+            )
+        except TranscodeError as exc:
+            print(f"Erreur : {exc}", file=sys.stderr)
+            return 1
+
+        if args.as_json:
+            print(self._serialize_inspection(result))
+        else:
+            print(f"Inspection complète : {result.source_path}")
+            print(f"Segments analysés : {len(result.segments)}")
+            for item in result.segments:
+                seg = item.segment
+                print(
+                    f"\n--- Partie {seg.index + 1} (index {seg.index}) : "
+                    f"{seg.path} ({seg.duration_seconds:.2f}s) ---"
+                )
+                self._print_health_report(f"Partie {seg.index + 1}", item.health)
+                if item.profile is not None:
+                    self._print_media_profile(item.profile)
+
+        all_healthy = all(item.health.is_healthy for item in result.segments)
+        return 0 if all_healthy else 1
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
+from transcodage.domain._profile_parser import MediaProfileParser
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
     InvalidMediaError,
@@ -367,7 +368,24 @@ class BaseVideo:
 
     def extract_profile(self) -> MediaProfile:
         """Extrait les points clés du conteneur et des flux pour la normalisation."""
-        raise NotImplementedError("Metadata extraction will be implemented in Sprint 1-4")
+        self._validate_file_constraints()
+        probe_data = self._probe_json()
+
+        streams = probe_data.get("streams") or []
+        if not isinstance(streams, list):
+            raise InvalidMediaError(f"Invalid streams list in ffprobe output for '{self._path}'")
+
+        primary_video = self._find_primary_video_stream(streams)
+        if primary_video.get("index") is None:
+            raise InvalidMediaError("Primary video stream is missing stream index")
+
+        duration = self._extract_duration_seconds(probe_data, primary_video)
+        return MediaProfileParser(self._path).parse(
+            probe_data=probe_data,
+            primary_video_stream=primary_video,
+            duration_seconds=duration,
+            fallback_size_bytes=self.size_bytes,
+        )
 
 
 class VideoSegment(BaseVideo):
