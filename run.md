@@ -1,7 +1,7 @@
 # Guide d'Exécution (`run.md`)
 
-> **État actuel (Sprint 1 complet)** :
-> - **Disponible** : découpage (`split`), vérification de santé (`check` / `split --check`) et inspection complète (`inspect` = découpage + santé + extraction des points clés) via `main.py`.
+> **État actuel (Sprint 2 complet)** :
+> - **Disponible** : normalisation complète vers MP4 Web (`normalize`), matrice de compatibilité + décision (`check-web`), inspection (`inspect`), vérification de santé (`check`) et découpage (`split`) via `main.py`.
 
 ---
 
@@ -19,7 +19,65 @@ storage/inputs/ma_video.mp4
 
 ## 2. Commandes disponibles (`main.py`)
 
-### A. Inspection complète (`inspect`) *(recommandée)*
+### A. Normaliser une vidéo vers MP4 Web (`normalize`) *(recommandée)*
+
+Par défaut (**Option A — flux direct**), `normalize` traite la vidéo en continu sans créer de segments intermédiaires (1x disque supplémentaire seulement) : santé, extraction, matrice Web, décision optimale (`REMUX` ou `TRANSCODE_*`), traitement sous ressources limitées (`veryfast`, `CRF 23`, `4 Mbps`, `AAC 128k`, `-threads 2`) et validation finale :
+
+```powershell
+python main.py normalize ma_video.mp4
+```
+
+Le fichier final est créé par défaut dans **`storage/outputs/<nom_du_fichier>.mp4`**.
+
+Options utiles :
+- Sélectionner la langue audio à conserver en mono-audio (ex. `fra`, `eng`) :
+  ```powershell
+  python main.py normalize ma_video.mkv --lang fra
+  ```
+- Choisir le périphérique d'encodage (`cpu` par défaut, `gpu` pour NVENC/QSV/AMF, ou `auto`) :
+  ```powershell
+  python main.py normalize ma_video.mkv --lang fra --device gpu
+  ```
+- Tester rapidement une seule partie de la vidéo (active le découpage, ex. partie 1 de 1 minute) :
+  ```powershell
+  python main.py normalize ma_video.mkv --minutes 1 --parts "[1:1]" --lang fra
+  ```
+- Forcer le mode découpage par tranches sur toute la vidéo (`--split`) :
+  ```powershell
+  python main.py normalize ma_video.mkv --minutes 5 --split --lang fra
+  ```
+- Spécifier un chemin de sortie personnalisé ou un preset CPU plus rapide :
+  ```powershell
+  python main.py normalize ma_video.mkv --lang fra --output storage/outputs/demo.mp4 --preset faster
+  ```
+- Sortie JSON :
+  ```powershell
+  python main.py normalize ma_video.mkv --lang fra --json
+  ```
+
+---
+
+### B. Évaluer la compatibilité Web et la décision (`check-web`)
+
+Affiche la matrice complète des critères Web (`PASS` / `WARN` / `FAIL`), le score global, le niveau (`FULL`, `PARTIAL`, `INCOMPATIBLE`) et la **décision recommandée** (`COPY_AS_IS`, `REMUX`, `TRANSCODE_AUDIO`, `TRANSCODE_VIDEO`, `TRANSCODE_FULL`, `REJECT`) :
+
+```powershell
+python main.py check-web ma_video.mp4
+```
+
+Options utiles :
+- Privilégier une langue audio cible sur une vidéo multi-audio (ex. `fra`, `eng`) :
+  ```powershell
+  python main.py check-web ma_video.mkv --lang fra
+  ```
+- Combiner avec le découpage et exporter en JSON :
+  ```powershell
+  python main.py check-web ma_video.mkv --minutes 1 --parts "[1:2]" --lang fra --json --cleanup
+  ```
+
+---
+
+### C. Inspection complète (`inspect`)
 
 Enchaîne tout le flux du Sprint 1 : découpage si nécessaire, vérification de santé et extraction de toutes les caractéristiques (conteneur, vidéo, HDR/rotation/VFR, audio, sous-titres) :
 
@@ -43,17 +101,17 @@ Options utiles :
 
 ---
 
-### B. Vérifier uniquement la santé d'une vidéo (`check`)
+### D. Vérifier uniquement la santé d'une vidéo (`check`)
 
 ```powershell
 python main.py check ma_video.mp4
 ```
 
-Vérifie : conteneur valide, flux vidéo réel (hors pochette), dimensions/durée, cohérence des timestamps et intégrité de décodage.
+Vérifie : conteneur valide, flux vidéo réel (hors pochette), dimensions/durée, cohérence des timestamps et intégrité de décodage (décodage complet si `<= 30s`, sinon sondage rapide début/milieu/fin ; ajoutez `--full` pour forcer le décodage intégral 100 %).
 
 ---
 
-### C. Découper uniquement une vidéo (`split`)
+### E. Découper uniquement une vidéo (`split`)
 
 ```powershell
 python main.py split ma_video.mp4 --minutes 1

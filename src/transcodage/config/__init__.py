@@ -1,5 +1,5 @@
 """Configuration du pipeline."""
 
-from transcodage.config.settings import PipelineConfig
+from transcodage.config.settings import PipelineConfig, WebCompatibilityCriteria
 
-__all__ = ["PipelineConfig"]
+__all__ = ["PipelineConfig", "WebCompatibilityCriteria"]

@@ -4,15 +4,26 @@ import json
 import logging
 import math
 from pathlib import Path
+import shutil
+import time
 from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain._profile_parser import MediaProfileParser
+from transcodage.domain.compatibility import CompatibilityMatrixReport, WebCompatibilityEvaluator
+from transcodage.domain.decision import (
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
+)
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
+    CorruptedMediaError,
     InvalidMediaError,
     MediaSplitError,
     ResourceLimitError,
+    TranscodeError,
 )
 from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
 
@@ -245,27 +256,23 @@ class BaseVideo:
 
         return errors, warnings
 
-    def _run_decode_integrity_check(
+    def _run_decode_pass(
         self,
+        *,
         video_index: int,
+        seek_seconds: float | None = None,
+        sample_duration: float | None = None,
     ) -> tuple[int, list[str]]:
-        """Exécute un décodage léger vers null avec -xerror pour détecter les corruptions."""
+        args = ["-hide_banner", "-v", "error", "-xerror"]
+        if seek_seconds is not None:
+            args.extend(["-ss", f"{seek_seconds:.2f}"])
+        args.extend(["-i", str(self._path)])
+        if sample_duration is not None:
+            args.extend(["-t", f"{sample_duration:.2f}"])
+        args.extend(["-map", f"0:{video_index}", "-map", "0:a?", "-fps_mode", "vfr", "-f", "null", "-"])
+
         result = self._runner.run_ffmpeg(
-            [
-                "-hide_banner",
-                "-v",
-                "error",
-                "-xerror",
-                "-i",
-                str(self._path),
-                "-map",
-                f"0:{video_index}",
-                "-map",
-                "0:a?",
-                "-f",
-                "null",
-                "-",
-            ],
+            args,
             timeout_seconds=self._config.health_timeout_seconds,
         )
         error_lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
@@ -273,6 +280,43 @@ class BaseVideo:
         if result.returncode != 0 and not unique_errors:
             unique_errors.append(f"ffmpeg decode check failed with exit code {result.returncode}")
         return len(error_lines), unique_errors
+
+    def _run_decode_integrity_check(
+        self,
+        video_index: int,
+        duration_seconds: float,
+        full_decode: bool,
+    ) -> tuple[int, list[str]]:
+        """Exécute un décodage complet ou échantillonné (début/milieu/fin) avec -xerror."""
+        use_full = (
+            full_decode
+            or self._config.health_check_mode.lower() == "full"
+            or duration_seconds <= self._config.health_sample_threshold_seconds
+        )
+        if use_full:
+            return self._run_decode_pass(video_index=video_index)
+
+        windows = (
+            (0.0, 3.0),
+            (max(0.0, (duration_seconds / 2.0) - 1.5), 3.0),
+            (max(0.0, duration_seconds - 4.0), 4.0),
+        )
+        total_errors_count = 0
+        collected_errors: list[str] = []
+        for offset, window in windows:
+            count, window_errors = self._run_decode_pass(
+                video_index=video_index,
+                seek_seconds=offset,
+                sample_duration=window,
+            )
+            total_errors_count += count
+            for err in window_errors:
+                if err not in collected_errors:
+                    collected_errors.append(err)
+            if total_errors_count > 0 or window_errors:
+                break
+
+        return total_errors_count, collected_errors[:5]
 
     def _finalize_health_report(self, report: HealthReport) -> HealthReport:
         if report.is_healthy:
@@ -290,9 +334,14 @@ class BaseVideo:
             )
         return report
 
-    def check_health(self) -> HealthReport:
+    def check_health(self, *, full_decode: bool = False) -> HealthReport:
         """Vérifie l'intégrité, la présence d'un flux vidéo et la décodabilité."""
-        logger.info("Starting health check for '%s'", self._path)
+        effective_mode = (
+            "full"
+            if (full_decode or self._config.health_check_mode.lower() == "full")
+            else "sample"
+        )
+        logger.info("Starting health check for '%s' (mode=%s)", self._path, effective_mode)
         errors: list[str] = []
         warnings: list[str] = []
 
@@ -381,7 +430,11 @@ class BaseVideo:
             )
 
         try:
-            decode_errors_count, decode_errors = self._run_decode_integrity_check(int(video_index))
+            decode_errors_count, decode_errors = self._run_decode_integrity_check(
+                int(video_index),
+                duration_seconds=duration,
+                full_decode=full_decode,
+            )
         except CommandTimeoutError as exc:
             return self._finalize_health_report(
                 HealthReport(
@@ -441,6 +494,195 @@ class BaseVideo:
             profile.container.has_faststart,
         )
         return profile
+
+    def evaluate_compatibility(
+        self,
+        profile: MediaProfile | None = None,
+    ) -> CompatibilityMatrixReport:
+        """Évalue la vidéo face à la matrice WebCompatibilityCriteria."""
+        resolved_profile = profile if profile is not None else self.extract_profile()
+        evaluator = WebCompatibilityEvaluator(
+            criteria=self._config.web_criteria,
+            preferred_audio_lang=self._config.preferred_audio_lang,
+        )
+        return evaluator.evaluate(resolved_profile, source_path=self._path)
+
+    def plan_normalization(
+        self,
+        health: HealthReport | None = None,
+        profile: MediaProfile | None = None,
+        matrix: CompatibilityMatrixReport | None = None,
+    ) -> NormalizationPlan:
+        """Détermine la décision et les transformations exactes pour normaliser la vidéo."""
+        resolved_health = health if health is not None else self.check_health()
+        resolved_profile = profile
+        resolved_matrix = matrix
+
+        if resolved_health.is_healthy:
+            if resolved_profile is None:
+                resolved_profile = self.extract_profile()
+            if resolved_matrix is None:
+                resolved_matrix = self.evaluate_compatibility(profile=resolved_profile)
+
+        planner = NormalizationPlanner(
+            criteria=self._config.web_criteria,
+            preferred_audio_lang=self._config.preferred_audio_lang,
+        )
+        return planner.plan(
+            health=resolved_health,
+            profile=resolved_profile,
+            matrix=resolved_matrix,
+        )
+
+    def _validate_normalized_output(
+        self,
+        output_path: Path,
+    ) -> tuple[HealthReport, CompatibilityMatrixReport]:
+        """Vérifie après traitement que le MP4 généré est sain et conforme Web."""
+        if not output_path.is_file() or output_path.stat().st_size <= 0:
+            raise TranscodeError(f"Normalized output file is missing or empty: {output_path}")
+
+        output_video = BaseVideo(path=output_path, config=self._config, runner=self._runner)
+        output_health = output_video.check_health()
+        if not output_health.is_healthy:
+            raise CorruptedMediaError(
+                f"Normalized output failed health check: {list(output_health.errors)}"
+            )
+
+        output_matrix = output_video.evaluate_compatibility()
+        if not output_matrix.required_passed:
+            failed_keys = [c.key for c in output_matrix.failed_checks]
+            raise TranscodeError(
+                f"Normalized output did not satisfy required web criteria: {failed_keys}"
+            )
+        return output_health, output_matrix
+
+    def normalize(
+        self,
+        output_path: Path,
+        plan: NormalizationPlan | None = None,
+        profile: MediaProfile | None = None,
+        progress_label: str | None = None,
+        video_encoder: str | None = None,
+        apply_faststart: bool | None = None,
+    ) -> NormalizationResult:
+        """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
+        from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
+        from transcodage.infrastructure.progress import LogProgressReporter
+
+        started_at = time.monotonic()
+        input_size = self.size_bytes
+        target_path = Path(output_path)
+
+        resolved_profile = profile
+        resolved_plan = plan
+        if resolved_plan is None:
+            health = self.check_health()
+            if health.is_healthy and resolved_profile is None:
+                resolved_profile = self.extract_profile()
+            resolved_plan = self.plan_normalization(health=health, profile=resolved_profile)
+
+        if resolved_plan.action == NormalizationAction.REJECT:
+            raise CorruptedMediaError(
+                f"Cannot normalize rejected video '{self._path}': {list(resolved_plan.reasons)}"
+            )
+
+        if resolved_plan.requires_processing and resolved_profile is None:
+            resolved_profile = self.extract_profile()
+
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_output = target_path.with_name(f".{target_path.stem}.tmp_{int(time.time() * 1000)}.mp4")
+
+        logger.info(
+            "Starting normalization for '%s' -> '%s' (action=%s)",
+            self._path,
+            target_path,
+            resolved_plan.action.value,
+        )
+
+        try:
+            if resolved_plan.action == NormalizationAction.COPY_AS_IS:
+                if target_path.resolve() != self._path.resolve():
+                    shutil.copy2(self._path, temp_output)
+                    shutil.move(str(temp_output), str(target_path))
+            else:
+                assert resolved_profile is not None
+                builder = FFmpegCommandBuilder(self._config)
+                selected_encoder = (
+                    video_encoder
+                    if video_encoder is not None
+                    else (
+                        builder.resolve_video_encoder(self._runner)
+                        if resolved_plan.requires_video_encode
+                        else "copy"
+                    )
+                )
+                ffmpeg_args = builder.build_args(
+                    input_path=self._path,
+                    output_path=temp_output,
+                    profile=resolved_profile,
+                    plan=resolved_plan,
+                    video_encoder=selected_encoder,
+                    apply_faststart=apply_faststart,
+                )
+                logger.debug("Running FFmpeg normalization args: %s", ffmpeg_args)
+                reporter = LogProgressReporter(
+                    total_duration_seconds=resolved_profile.container.duration_seconds,
+                    label=progress_label or f"Progression ({self._path.name})",
+                )
+                run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
+                if callable(run_with_progress):
+                    result = run_with_progress(
+                        ffmpeg_args,
+                        timeout_seconds=self._config.transcode_timeout_seconds,
+                        on_progress=reporter.on_progress,
+                    )
+                else:
+                    result = self._runner.run_ffmpeg(
+                        ffmpeg_args,
+                        timeout_seconds=self._config.transcode_timeout_seconds,
+                    )
+                if result.returncode != 0:
+                    details = result.stderr.strip() or f"exit code {result.returncode}"
+                    raise TranscodeError(
+                        f"FFmpeg normalization failed for '{self._path}': {details}"
+                    )
+                if not temp_output.is_file() or temp_output.stat().st_size <= 0:
+                    raise TranscodeError(
+                        f"FFmpeg produced missing or empty output for '{self._path}'"
+                    )
+                shutil.move(str(temp_output), str(target_path))
+        finally:
+            if temp_output.exists():
+                temp_output.unlink(missing_ok=True)
+
+        output_health, output_matrix = self._validate_normalized_output(target_path)
+        output_size = target_path.stat().st_size
+        elapsed = time.monotonic() - started_at
+
+        norm_result = NormalizationResult(
+            source_path=self._path,
+            output_path=target_path,
+            action=resolved_plan.action,
+            plan=resolved_plan,
+            input_size_bytes=input_size,
+            output_size_bytes=output_size,
+            output_health=output_health,
+            output_compatibility=output_matrix,
+            elapsed_seconds=elapsed,
+        )
+        logger.info(
+            "Normalization finished for '%s' in %.2fs: action=%s size=%d->%d bytes (gain=%.1f%%) "
+            "web_score=%.1f%%",
+            self._path,
+            elapsed,
+            norm_result.action.value,
+            input_size,
+            output_size,
+            norm_result.compression_ratio_percent,
+            output_matrix.score_percent,
+        )
+        return norm_result
 
 
 class VideoSegment(BaseVideo):
