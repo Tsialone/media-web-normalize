@@ -2,7 +2,7 @@
 
 Pipeline Python orienté objet destiné à normaliser n'importe quelle vidéo en entrée vers un **MP4 universel ultra-optimisé pour le web** (`H.264` + `AAC` + `faststart`), conçu pour fonctionner de manière fiable sous **ressources matérielles limitées** (1–2 vCPU, 1–2 Go de RAM, sans GPU).
 
-> **État actuel** : **Sprint 1-1 terminé** — la structure du projet, la configuration, les modèles de domaine et le squelette orienté objet sont en place. Les méthodes métier (`split`, `check_health`, `extract_profile`) seront implémentées dans les étapes suivantes de [todos/sprint-1.md](todos/sprint-1.md).
+> **État actuel** : **Sprint 2 terminé** — inspection complète, matrice de compatibilité Web, moteur de décision (`REMUX` / `TRANSCODE_*`) et normalisation MP4 Web opérationnels via [main.py](main.py) (voir [run.md](run.md)).
 
 ---
 
@@ -34,9 +34,13 @@ transcodage/
 ├── storage/                    # Dossiers médias et logs locaux (ignorés par Git)
 │   ├── inputs/                 # Déposez ici vos vidéos sources à tester
 │   ├── logs/                   # Fichiers de logs rotatifs (transcodage.log)
+│   ├── outputs/                # Vidéos MP4 normalisées pour le web
 │   └── segments/               # Segments générés par job (<job_id>/)
 ├── todos/                      # Suivi des sprints
-│   └── sprint-1.md
+│   ├── sprint-1.md
+│   └── sprint-2.md
+├── main.py                     # Point d'entrée CLI (normalize, check-web, inspect, check, split)
+├── run.md                      # Guide des commandes d'exécution
 ├── src/transcodage/
 │   ├── config/                 # Configuration typée (PipelineConfig)
 │   ├── domain/                 # Modèles, exceptions et entités vidéo OOP
@@ -59,9 +63,12 @@ transcodage/
 BaseVideo (classe mère concrète : path, config, runner)
   ├── check_health() -> HealthReport
   ├── extract_profile() -> MediaProfile
+  ├── evaluate_compatibility() -> CompatibilityMatrixReport
+  ├── plan_normalization() -> NormalizationPlan
+  ├── normalize(output_path) -> NormalizationResult
   │
   ├── SourceVideo(BaseVideo)
-  │     └── split(workspace: Workspace) -> list[VideoSegment]
+  │     └── split(workspace, parts) -> list[VideoSegment]
   │
   └── VideoSegment(BaseVideo)
         └── (index, duration_seconds, is_temporary, parent_path)
@@ -76,7 +83,8 @@ BaseVideo (classe mère concrète : path, config, runner)
 ## Où placer vos vidéos ?
 
 - **Vidéos sources (entrée)** : placez vos vidéos de test dans **`storage/inputs/`** (chemin par défaut `default_source_dir` dans [settings.py](src/transcodage/config/settings.py)).
-- **Segments découpés (temporaires)** : générés automatiquement par job dans **`storage/segments/<job_id>/`** (chemin par défaut `default_segments_dir`).
+- **Vidéos normalisées (sortie)** : générées par défaut dans **`storage/outputs/<nom_du_fichier>.mp4`** (`default_output_dir`).
+- **Segments découpés (temporaires)** : générés automatiquement par job dans **`storage/segments/<job_id>/`** (`default_segments_dir`).
 
 Le dossier `storage/` est ignoré dans [.gitignore](.gitignore) pour éviter d'envoyer de gros fichiers vidéo sur Git.
 

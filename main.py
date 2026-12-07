@@ -12,11 +12,15 @@ if str(_SRC_DIR) not in sys.path:
 
 from transcodage import (  # noqa: E402
     CommandRunner,
+    CompatibilityMatrixReport,
     HealthReport,
     InspectionPipeline,
     InspectionResult,
     LoggingConfigurator,
     MediaProfile,
+    NormalizationPipeline,
+    NormalizationPlan,
+    NormalizationResult,
     PartSelection,
     PipelineConfig,
     SourceVideo,
@@ -48,6 +52,8 @@ class TranscodeCLI:
             "split": self._handle_split,
             "check": self._handle_check,
             "inspect": self._handle_inspect,
+            "check-web": self._handle_check_web,
+            "normalize": self._handle_normalize,
         }
         return handlers[args.command](args)
 
@@ -68,7 +74,11 @@ class TranscodeCLI:
         return parent
 
     @staticmethod
-    def _add_segment_options(subparser: argparse.ArgumentParser) -> None:
+    def _add_segment_options(
+        subparser: argparse.ArgumentParser,
+        *,
+        include_cleanup: bool = True,
+    ) -> None:
         subparser.add_argument(
             "video",
             help="Nom du fichier dans storage/inputs/ ou chemin complet",
@@ -89,11 +99,12 @@ class TranscodeCLI:
             default=None,
             help="Nom personnalisé du dossier dans storage/segments/ (défaut: nom du fichier)",
         )
-        subparser.add_argument(
-            "--cleanup",
-            action="store_true",
-            help="Supprimer les segments temporaires après exécution",
-        )
+        if include_cleanup:
+            subparser.add_argument(
+                "--cleanup",
+                action="store_true",
+                help="Supprimer les segments temporaires après exécution",
+            )
 
     def _build_parser(self) -> argparse.ArgumentParser:
         logging_parent = self._build_logging_parent()
@@ -130,6 +141,11 @@ class TranscodeCLI:
             default=PipelineConfig().health_timeout_seconds,
             help="Timeout de vérification ffmpeg en secondes (défaut: 120)",
         )
+        check_parser.add_argument(
+            "--full",
+            action="store_true",
+            help="Forcer un décodage intégral 100%% (par défaut: sondage rapide début/milieu/fin si > 30s)",
+        )
 
         inspect_parser = subparsers.add_parser(
             "inspect",
@@ -142,6 +158,98 @@ class TranscodeCLI:
             action="store_true",
             dest="as_json",
             help="Afficher le résultat complet au format JSON",
+        )
+
+        check_web_parser = subparsers.add_parser(
+            "check-web",
+            parents=[logging_parent],
+            help="Évaluer la matrice de compatibilité Web (cases PASS/WARN/FAIL + score)",
+        )
+        self._add_segment_options(check_web_parser)
+        check_web_parser.add_argument(
+            "--lang",
+            default=None,
+            help="Langue audio cible à privilégier (ex: fra, eng)",
+        )
+        check_web_parser.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            help="Afficher la matrice de compatibilité au format JSON",
+        )
+
+        normalize_parser = subparsers.add_parser(
+            "normalize",
+            parents=[logging_parent],
+            help="Normaliser une vidéo vers un MP4 ultra-optimisé pour le web",
+        )
+        self._add_segment_options(normalize_parser, include_cleanup=False)
+        normalize_parser.add_argument(
+            "-o",
+            "--output",
+            default=None,
+            help="Chemin du MP4 final (défaut: storage/outputs/<nom_du_fichier>.mp4)",
+        )
+        normalize_parser.add_argument(
+            "--lang",
+            default=None,
+            help="Langue audio à conserver en mono-piste (ex: fra, eng)",
+        )
+        normalize_parser.add_argument(
+            "--device",
+            choices=("cpu", "gpu", "auto"),
+            default=PipelineConfig().processing_device,
+            help="Périphérique d'encodage vidéo : cpu (libx264), gpu (NVENC/QSV/AMF), auto (défaut: cpu)",
+        )
+        normalize_parser.add_argument(
+            "--gpu-encoder",
+            choices=("auto", "h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"),
+            default=PipelineConfig().gpu_encoder,
+            help="Encodeur matériel GPU forcé si --device gpu/auto (défaut: auto)",
+        )
+        normalize_parser.add_argument(
+            "--split",
+            action="store_true",
+            help="Forcer le découpage en segments même sans --parts (par défaut: flux direct 1x disque)",
+        )
+        normalize_parser.add_argument(
+            "--preset",
+            default=PipelineConfig().ffmpeg_preset,
+            help="Preset libx264 (défaut: veryfast)",
+        )
+        normalize_parser.add_argument(
+            "--crf",
+            type=int,
+            default=PipelineConfig().video_crf,
+            help="Qualité CRF libx264 0..51 (défaut: 23)",
+        )
+        normalize_parser.add_argument(
+            "--threads",
+            type=int,
+            default=PipelineConfig().ffmpeg_threads,
+            help="Nombre max de threads FFmpeg (défaut: 2)",
+        )
+        normalize_parser.add_argument(
+            "--keep-segments",
+            action="store_true",
+            help="Conserver les segments temporaires dans storage/segments/ après traitement",
+        )
+        normalize_parser.add_argument(
+            "--full-health-check",
+            action="store_true",
+            help="Forcer un contrôle santé intégral 100%% avant/après (par défaut: sondage rapide si > 30s)",
+        )
+        normalize_parser.add_argument(
+            "--timeout",
+            type=int,
+            default=PipelineConfig().transcode_timeout_seconds,
+            help="Timeout max de traitement FFmpeg en secondes (défaut: 7200)",
+        )
+        normalize_parser.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            help="Afficher le résultat de normalisation au format JSON",
         )
 
         return parser
@@ -171,10 +279,19 @@ class TranscodeCLI:
 
     @staticmethod
     def _parse_segment_config(args: argparse.Namespace) -> tuple[PipelineConfig, PartSelection | None]:
+        defaults = PipelineConfig()
         config = PipelineConfig(
             segment_minutes=args.minutes,
             log_level=args.log_level,
             log_to_file=not args.no_log_file,
+            preferred_audio_lang=getattr(args, "lang", None),
+            processing_device=getattr(args, "device", defaults.processing_device),
+            gpu_encoder=getattr(args, "gpu_encoder", defaults.gpu_encoder),
+            ffmpeg_preset=getattr(args, "preset", defaults.ffmpeg_preset),
+            video_crf=getattr(args, "crf", defaults.video_crf),
+            ffmpeg_threads=getattr(args, "threads", defaults.ffmpeg_threads),
+            health_check_mode="full" if getattr(args, "full_health_check", False) else "sample",
+            transcode_timeout_seconds=getattr(args, "timeout", defaults.transcode_timeout_seconds),
         )
         part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
         return config, part_selection
@@ -225,20 +342,74 @@ class TranscodeCLI:
             )
 
     @staticmethod
-    def _serialize_inspection(result: InspectionResult) -> str:
+    def _print_compatibility_matrix(report: CompatibilityMatrixReport) -> None:
+        print(
+            f"  [Compatibilité Web] niveau={report.compatibility_level.value.upper()} "
+            f"| score={report.score_percent:.1f}% "
+            f"({report.passed_count}/{report.total_count} PASS, "
+            f"{report.warn_count} WARN, {report.failed_count} FAIL)"
+        )
+        for check in report.checks:
+            badge = check.status.value.upper()
+            line = (
+                f"    [{badge:<4}] ({check.category}) {check.label} : "
+                f"observé={check.actual_value} | attendu={check.expected_value}"
+            )
+            if check.reason:
+                line += f" -> {check.reason}"
+            print(line)
+
+    @staticmethod
+    def _print_normalization_plan(plan: NormalizationPlan) -> None:
+        v_transforms = [t.value for t in plan.video_transforms] or ["aucune"]
+        a_transforms = [t.value for t in plan.audio_transforms] or ["aucune"]
+        print(
+            f"  [Décision] action={plan.action.value.upper()} "
+            f"| vidéo={','.join(v_transforms)} | audio={','.join(a_transforms)} "
+            f"| faststart={'oui' if plan.apply_faststart else 'non'}"
+        )
+        for reason in plan.reasons:
+            print(f"    -> {reason}")
+
+    @staticmethod
+    def _serialize_inspection(
+        result: InspectionResult,
+        compatibility_reports: list[CompatibilityMatrixReport | None] | None = None,
+        decision_plans: list[NormalizationPlan | None] | None = None,
+    ) -> str:
+        serialized_segments = []
+        for idx, item in enumerate(result.segments):
+            entry: dict[str, object] = {
+                "index": item.segment.index,
+                "path": str(item.segment.path),
+                "duration_seconds": item.segment.duration_seconds,
+                "is_temporary": item.segment.is_temporary,
+                "health": asdict(item.health),
+                "profile": asdict(item.profile) if item.profile is not None else None,
+            }
+            if compatibility_reports is not None:
+                compat = compatibility_reports[idx]
+                entry["compatibility"] = (
+                    {
+                        "level": compat.compatibility_level.value,
+                        "score_percent": compat.score_percent,
+                        "required_passed": compat.required_passed,
+                        "passed_count": compat.passed_count,
+                        "warn_count": compat.warn_count,
+                        "failed_count": compat.failed_count,
+                        "checks": [asdict(c) for c in compat.checks],
+                    }
+                    if compat is not None
+                    else None
+                )
+            if decision_plans is not None:
+                plan = decision_plans[idx]
+                entry["decision"] = asdict(plan) if plan is not None else None
+            serialized_segments.append(entry)
+
         payload = {
             "source_path": str(result.source_path),
-            "segments": [
-                {
-                    "index": item.segment.index,
-                    "path": str(item.segment.path),
-                    "duration_seconds": item.segment.duration_seconds,
-                    "is_temporary": item.segment.is_temporary,
-                    "health": asdict(item.health),
-                    "profile": asdict(item.profile) if item.profile is not None else None,
-                }
-                for item in result.segments
-            ],
+            "segments": serialized_segments,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
 
@@ -292,6 +463,7 @@ class TranscodeCLI:
 
         config = PipelineConfig(
             health_timeout_seconds=args.timeout,
+            health_check_mode="full" if args.full else "sample",
             log_level=args.log_level,
             log_to_file=not args.no_log_file,
         )
@@ -305,7 +477,12 @@ class TranscodeCLI:
         self._print_health_report(video.path.name, report)
         return 0 if report.is_healthy else 1
 
-    def _handle_inspect(self, args: argparse.Namespace) -> int:
+    def _run_inspection_flow(
+        self,
+        args: argparse.Namespace,
+        *,
+        evaluate_web: bool,
+    ) -> int:
         try:
             config, part_selection = self._parse_segment_config(args)
         except ValueError as exc:
@@ -328,12 +505,39 @@ class TranscodeCLI:
             print(f"Erreur : {exc}", file=sys.stderr)
             return 1
 
-        if args.as_json:
-            print(self._serialize_inspection(result))
-        else:
-            print(f"Inspection complète : {result.source_path}")
-            print(f"Segments analysés : {len(result.segments)}")
+        compat_reports: list[CompatibilityMatrixReport | None] | None = None
+        decision_plans: list[NormalizationPlan | None] | None = None
+        if evaluate_web:
+            compat_reports = []
+            decision_plans = []
             for item in result.segments:
+                compat = (
+                    item.segment.evaluate_compatibility(profile=item.profile)
+                    if item.health.is_healthy and item.profile is not None
+                    else None
+                )
+                compat_reports.append(compat)
+                decision_plans.append(
+                    item.segment.plan_normalization(
+                        health=item.health,
+                        profile=item.profile,
+                        matrix=compat,
+                    )
+                )
+
+        if args.as_json:
+            print(
+                self._serialize_inspection(
+                    result,
+                    compatibility_reports=compat_reports,
+                    decision_plans=decision_plans,
+                )
+            )
+        else:
+            title = "Évaluation compatibilité Web" if evaluate_web else "Inspection complète"
+            print(f"{title} : {result.source_path}")
+            print(f"Segments analysés : {len(result.segments)}")
+            for idx, item in enumerate(result.segments):
                 seg = item.segment
                 print(
                     f"\n--- Partie {seg.index + 1} (index {seg.index}) : "
@@ -342,9 +546,87 @@ class TranscodeCLI:
                 self._print_health_report(f"Partie {seg.index + 1}", item.health)
                 if item.profile is not None:
                     self._print_media_profile(item.profile)
+                if compat_reports is not None and compat_reports[idx] is not None:
+                    self._print_compatibility_matrix(compat_reports[idx])
+                if decision_plans is not None and decision_plans[idx] is not None:
+                    self._print_normalization_plan(decision_plans[idx])
 
         all_healthy = all(item.health.is_healthy for item in result.segments)
         return 0 if all_healthy else 1
+
+    def _handle_inspect(self, args: argparse.Namespace) -> int:
+        return self._run_inspection_flow(args, evaluate_web=False)
+
+    def _handle_check_web(self, args: argparse.Namespace) -> int:
+        return self._run_inspection_flow(args, evaluate_web=True)
+
+    @staticmethod
+    def _serialize_normalization(result: NormalizationResult) -> str:
+        payload = {
+            "source_path": str(result.source_path),
+            "output_path": str(result.output_path),
+            "action": result.action.value,
+            "input_size_bytes": result.input_size_bytes,
+            "output_size_bytes": result.output_size_bytes,
+            "compression_ratio_percent": result.compression_ratio_percent,
+            "elapsed_seconds": round(result.elapsed_seconds, 2),
+            "plan": asdict(result.plan),
+            "output_health": asdict(result.output_health),
+            "output_compatibility": {
+                "level": result.output_compatibility.compatibility_level.value,
+                "score_percent": result.output_compatibility.score_percent,
+                "required_passed": result.output_compatibility.required_passed,
+                "passed_count": result.output_compatibility.passed_count,
+                "warn_count": result.output_compatibility.warn_count,
+                "failed_count": result.output_compatibility.failed_count,
+            },
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+
+    def _handle_normalize(self, args: argparse.Namespace) -> int:
+        try:
+            config, part_selection = self._parse_segment_config(args)
+        except ValueError as exc:
+            print(f"Erreur de paramètre : {exc}", file=sys.stderr)
+            return 1
+
+        self._setup_logging(config)
+        input_path = self._resolve_input_path(args.video, config)
+        output_path = Path(args.output) if args.output is not None else None
+        runner = self._create_runner(config)
+        pipeline = NormalizationPipeline(config=config, runner=runner)
+
+        try:
+            result = pipeline.normalize(
+                input_path=input_path,
+                output_path=output_path,
+                parts=part_selection,
+                job_id=args.job_id,
+                cleanup=not args.keep_segments,
+                split=args.split,
+            )
+        except TranscodeError as exc:
+            print(f"Erreur : {exc}", file=sys.stderr)
+            return 1
+
+        if args.as_json:
+            print(self._serialize_normalization(result))
+        else:
+            print(f"Normalisation terminée : {result.output_path}")
+            print(f"  Source : {result.source_path}")
+            print(f"  Décision appliquée : {result.action.value.upper()}")
+            print(
+                f"  Taille : {result.input_size_bytes} -> {result.output_size_bytes} octets "
+                f"(gain {result.compression_ratio_percent:.1f}%)"
+            )
+            print(f"  Durée traitement : {result.elapsed_seconds:.2f}s")
+            self._print_health_report("Sortie", result.output_health)
+            print(
+                f"  [Compatibilité finale] {result.output_compatibility.compatibility_level.value.upper()} "
+                f"| score={result.output_compatibility.score_percent:.1f}%"
+            )
+
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:

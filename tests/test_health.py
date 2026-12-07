@@ -313,6 +313,45 @@ class BaseVideoHealthUnitTests(unittest.TestCase):
         self.assertTrue(report.has_video_stream)
         self.assertEqual(report.decode_errors_count, 1)
 
+    def test_long_video_uses_three_point_sample_unless_full_decode_requested(self) -> None:
+        long_video = self._dummy_file("movie_90min.mkv")
+        config = PipelineConfig(max_duration_seconds=7200, max_file_size_mb=50)
+        runner = FakeHealthRunner(
+            probe_responses={
+                str(long_video): CommandResult(
+                    returncode=0,
+                    stdout=_probe_payload(
+                        "matroska,webm",
+                        5400.0,
+                        streams=[
+                            {
+                                "index": 0,
+                                "codec_type": "video",
+                                "codec_name": "hevc",
+                                "width": 1920,
+                                "height": 1080,
+                                "duration": "5400.0",
+                            }
+                        ],
+                    ),
+                    stderr="",
+                )
+            }
+        )
+
+        video = SourceVideo(long_video, config, runner)
+        sample_report = video.check_health()
+        self.assertTrue(sample_report.is_healthy)
+        self.assertEqual(len(runner.ffmpeg_calls), 3)
+        seek_values = [call[call.index("-ss") + 1] for call in runner.ffmpeg_calls]
+        self.assertEqual(seek_values, ["0.00", "2698.50", "5396.00"])
+
+        runner.ffmpeg_calls.clear()
+        full_report = video.check_health(full_decode=True)
+        self.assertTrue(full_report.is_healthy)
+        self.assertEqual(len(runner.ffmpeg_calls), 1)
+        self.assertNotIn("-ss", runner.ffmpeg_calls[0])
+
 
 @unittest.skipUnless(
     shutil.which("ffmpeg") and shutil.which("ffprobe"),

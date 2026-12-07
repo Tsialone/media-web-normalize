@@ -183,11 +183,6 @@ cython_debug/
 ./storage/*
 /storage/inputs
 /storage/segments
-/storage/inputs
-<<<<<<< Updated upstream
-=======
-/storage/outputs
 /storage/outputs
 *.mp4
-/storage/outputs
->>>>>>> Stashed changes
+

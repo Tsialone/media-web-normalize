@@ -1,5 +1,21 @@
 """Modèles et entités du domaine vidéo."""
 
+from transcodage.domain.compatibility import (
+    CompatibilityLevel,
+    CompatibilityMatrixReport,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
+    WebCompatibilityEvaluator,
+)
+from transcodage.domain.decision import (
+    AudioTransform,
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
+    VideoTransform,
+)
 from transcodage.domain.exceptions import (
     AuthenticationError,
     AuthorizationError,
@@ -28,14 +44,13 @@ from transcodage.domain.video import BaseVideo, SourceVideo, VideoSegment
 
 __all__ = [
     "AudioStreamInfo",
-<<<<<<< Updated upstream
-=======
     "AudioTransform",
     "AuthenticationError",
     "AuthorizationError",
->>>>>>> Stashed changes
     "BaseVideo",
     "CommandTimeoutError",
+    "CompatibilityLevel",
+    "CompatibilityMatrixReport",
     "ContainerInfo",
     "CorruptedMediaError",
     "DuplicateUserError",
@@ -45,7 +60,14 @@ __all__ = [
     "JobStatus",
     "MediaProfile",
     "MediaSplitError",
+    "NormalizationAction",
+    "NormalizationPlan",
+    "NormalizationPlanner",
+    "NormalizationResult",
     "PartSelection",
+    "RequirementCheck",
+    "RequirementSeverity",
+    "RequirementStatus",
     "ResourceLimitError",
     "SourceVideo",
     "SubtitleCategory",
@@ -55,4 +77,6 @@ __all__ = [
     "User",
     "VideoSegment",
     "VideoStreamInfo",
+    "VideoTransform",
+    "WebCompatibilityEvaluator",
 ]

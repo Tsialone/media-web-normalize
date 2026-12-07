@@ -1,16 +1,15 @@
 """Package principal du pipeline de normalisation vidéo web."""
 
-from transcodage.config import PipelineConfig
+from transcodage.config import PipelineConfig, WebCompatibilityCriteria
 from transcodage.domain import (
     AudioStreamInfo,
-<<<<<<< Updated upstream
-=======
     AudioTransform,
     AuthenticationError,
     AuthorizationError,
->>>>>>> Stashed changes
     BaseVideo,
     CommandTimeoutError,
+    CompatibilityLevel,
+    CompatibilityMatrixReport,
     ContainerInfo,
     CorruptedMediaError,
     DuplicateUserError,
@@ -20,7 +19,14 @@ from transcodage.domain import (
     JobStatus,
     MediaProfile,
     MediaSplitError,
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
     PartSelection,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
     ResourceLimitError,
     SourceVideo,
     SubtitleCategory,
@@ -30,18 +36,17 @@ from transcodage.domain import (
     User,
     VideoSegment,
     VideoStreamInfo,
+    VideoTransform,
+    WebCompatibilityEvaluator,
 )
 from transcodage.infrastructure import (
     CommandResult,
     CommandRunner,
-<<<<<<< Updated upstream
-=======
     DatabaseManager,
     FFmpegCommandBuilder,
     FFmpegProgress,
     LocalStorageBackend,
     LogProgressReporter,
->>>>>>> Stashed changes
     LoggingConfigurator,
     PasswordHasher,
     SQLAlchemyJobRepository,
@@ -51,53 +56,56 @@ from transcodage.infrastructure import (
     TokenService,
     Workspace,
 )
-from transcodage.pipeline import InspectionPipeline, InspectionResult
+from transcodage.pipeline import (
+    InspectionPipeline,
+    InspectionResult,
+    NormalizationPipeline,
+    SegmentInspection,
+)
 
 __all__ = [
     "AudioStreamInfo",
-<<<<<<< Updated upstream
-=======
     "AudioTransform",
     "AuthenticationError",
     "AuthorizationError",
->>>>>>> Stashed changes
     "BaseVideo",
     "CommandResult",
     "CommandRunner",
     "CommandTimeoutError",
+    "CompatibilityLevel",
+    "CompatibilityMatrixReport",
     "ContainerInfo",
     "CorruptedMediaError",
-<<<<<<< Updated upstream
-=======
     "DatabaseManager",
     "DuplicateUserError",
     "FFmpegCommandBuilder",
     "FFmpegProgress",
->>>>>>> Stashed changes
     "HealthReport",
     "InspectionPipeline",
     "InspectionResult",
     "InvalidMediaError",
-<<<<<<< Updated upstream
-=======
     "JobNotFoundError",
     "JobStatus",
     "LocalStorageBackend",
     "LogProgressReporter",
->>>>>>> Stashed changes
     "LoggingConfigurator",
     "MediaProfile",
     "MediaSplitError",
+    "NormalizationAction",
+    "NormalizationPipeline",
+    "NormalizationPlan",
+    "NormalizationPlanner",
+    "NormalizationResult",
     "PartSelection",
     "PasswordHasher",
     "PipelineConfig",
+    "RequirementCheck",
+    "RequirementSeverity",
+    "RequirementStatus",
     "ResourceLimitError",
-<<<<<<< Updated upstream
-=======
     "SQLAlchemyJobRepository",
     "SQLAlchemyUserRepository",
     "SegmentInspection",
->>>>>>> Stashed changes
     "SourceVideo",
     "StorageBackend",
     "SubprocessMediaRunner",
@@ -109,5 +117,8 @@ __all__ = [
     "User",
     "VideoSegment",
     "VideoStreamInfo",
+    "VideoTransform",
+    "WebCompatibilityCriteria",
+    "WebCompatibilityEvaluator",
     "Workspace",
 ]
