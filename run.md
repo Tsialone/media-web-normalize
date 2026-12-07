@@ -1,7 +1,8 @@
 # Guide d'Exécution (`run.md`)
 
-> **État actuel (Sprint 2 complet)** :
-> - **Disponible** : normalisation complète vers MP4 Web (`normalize`), matrice de compatibilité + décision (`check-web`), inspection (`inspect`), vérification de santé (`check`) et découpage (`split`) via `main.py`.
+> **État actuel (Sprint 3 terminé)** :
+> - **CLI Vidéo** : normalisation complète vers MP4 Web (`normalize`), matrice de compatibilité + décision (`check-web`), inspection (`inspect`), vérification de santé (`check`) et découpage (`split`) via `main.py`.
+> - **API Web & Worker** : serveur FastAPI + Worker 1-job (`serve`) et migrations Alembic (`migrate`) — voir aussi [run-web.md](run-web.md) pour le détail API & Docker.
 
 ---
 
@@ -155,8 +156,25 @@ Options communes à toutes les commandes (`inspect`, `check`, `split`) :
 
 ---
 
-## 4. Lancer tous les tests du projet
+## 4. API FastAPI, Migrations & Docker (`serve` / `migrate`)
 
 ```powershell
-python -m unittest discover -s tests -v
+# Appliquer les migrations SQLite/Alembic
+.\.venv\Scripts\python.exe main.py migrate
+
+# Démarrer l'API REST FastAPI + Worker (Swagger sur http://127.0.0.1:8000/docs)
+.\.venv\Scripts\python.exe main.py serve --host 127.0.0.1 --port 8000
+
+# Lancer via Docker Compose (petit VPS : 1.5 vCPU / 1536 Mo RAM)
+docker compose up --build -d
+```
+
+Pour les exemples complets `curl` / PowerShell (`/auth/register`, `/auth/login`, `/jobs`, `/jobs/{id}/download`), consultez [run-web.md](run-web.md).
+
+---
+
+## 5. Lancer tous les tests du projet
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```

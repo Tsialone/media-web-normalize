@@ -15,6 +15,7 @@ from transcodage.infrastructure.security import PasswordHasher, TokenService
 from transcodage.infrastructure.storage import LocalStorageBackend
 from transcodage.services.auth import AuthService
 from transcodage.services.jobs import JobService
+from transcodage.services.media import MediaInspectionService
 from transcodage.worker.transcode_worker import TranscodeWorker
 
 WorkerFactory = Callable[
@@ -35,6 +36,7 @@ class AppContainer:
     worker: TranscodeWorker
     auth_service: AuthService
     job_service: JobService
+    inspection_service: MediaInspectionService
 
 
 def build_container(
@@ -68,6 +70,12 @@ def build_container(
         storage=storage,
         notifier=worker,
     )
+    inspection_service = MediaInspectionService(
+        config=config,
+        runner=resolved_runner,
+        storage=storage,
+        job_read_store=jobs,
+    )
     return AppContainer(
         config=config,
         db=db,
@@ -77,4 +85,5 @@ def build_container(
         worker=worker,
         auth_service=auth_service,
         job_service=job_service,
+        inspection_service=inspection_service,
     )

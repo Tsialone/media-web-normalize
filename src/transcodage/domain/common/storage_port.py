@@ -11,6 +11,24 @@ class StorageBackend(Protocol):
         """Écrit un flux uploadé par morceaux et retourne (chemin, taille_octets)."""
         ...
 
+    def prepare_upload_target(self, job_id: str, filename: str) -> Path:
+        """Prépare le fichier cible d'un upload par morceaux ou stream brut."""
+        ...
+
+    def append_upload_chunk(
+        self,
+        dest_path: Path,
+        data: bytes,
+        *,
+        expected_offset: int | None = None,
+    ) -> int:
+        """Ajoute un bloc binaire avec contrôle d'offset et de taille maximale."""
+        ...
+
+    def finalize_upload(self, dest_path: Path) -> tuple[Path, int]:
+        """Valide qu'un fichier uploadé existe et n'est pas vide."""
+        ...
+
     def output_path_for(self, job_id: str, filename: str) -> Path:
         """Retourne le chemin cible de sortie MP4 pour ce job."""
         ...

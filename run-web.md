@@ -1,8 +1,7 @@
 # Guide Backend Web & API (`run-web.md`)
 
-> **État actuel (Sprints 3-1, 3-2 & 3-3 terminés)** :
-> - **Disponible** : socle persistant backend (`LocalStorageBackend`, `User`/JWT, ORM SQLAlchemy + **Alembic**), `TranscodeWorker` séquentiel (1 job à la fois + progression + purge TTL) et **API REST FastAPI** (`/health`, `/auth/*`, `/jobs/*`, Swagger `/docs`).
-> - **À venir** : commandes `main.py serve` / `migrate` + conteneurisation Docker (3-4).
+> **État actuel (Sprint 3 complet)** :
+> - **Disponible** : socle SQLAlchemy + Alembic, `TranscodeWorker` séquentiel (1 job à la fois + progression temps réel + purge TTL), **API REST FastAPI** (`/health`, `/auth/*`, `/jobs/*`, Swagger `/docs`), commandes CLI `main.py serve` / `migrate`, et conteneurisation **Docker**.
 
 ---
 
@@ -46,43 +45,68 @@ Sur cette machine, les dépendances backend (`sqlalchemy`, `alembic`, `fastapi`,
 
 ---
 
-## 2bis. Lancer et tester l'API FastAPI en local (HTTP + Swagger)
+## 2bis. Lancer et tester l'API FastAPI en local (`main.py serve`)
 
-Démarrer le serveur API + Worker en local :
+Démarrer le serveur API + Worker directement via `main.py` :
 
 ```powershell
-.\.venv\Scripts\uvicorn.exe transcodage.api.app:create_app --factory --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe main.py serve --host 127.0.0.1 --port 8000
+```
+
+*(Ou en mode rechargement dev : `.\.venv\Scripts\python.exe main.py serve --host 127.0.0.1 --port 8000 --reload`.)*
+
+---
+
+## 2ter. Déploiement Docker (Petit VPS : 1.5 vCPU / 1536 Mo RAM)
+
+```powershell
+# Définir un vrai secret JWT en production avant de lancer
+$env:TRANSCODAGE_JWT_SECRET_KEY = "votre-cle-secrete-longue-et-aleatoire"
+docker compose up --build -d
+docker compose logs -f
+```
+
+Variables d'environnement supportées par `PipelineConfig.from_env()` :
+- `TRANSCODAGE_STORAGE_DIR` (racine `inputs/`, `api_inputs/`, `outputs/`, `segments/`, `logs/`)
+- `TRANSCODAGE_DATABASE_URL` (défaut : `sqlite:///storage/transcodage.db`)
+- `TRANSCODAGE_JWT_SECRET_KEY`, `TRANSCODAGE_JWT_EXPIRE_MINUTES`
+- `TRANSCODAGE_AUTH_COOKIE_NAME`, `TRANSCODAGE_AUTH_COOKIE_SECURE`, `TRANSCODAGE_AUTH_COOKIE_SAMESITE`
+- `TRANSCODAGE_CORS_ORIGINS` (ex. `http://localhost:5173,https://app.tondomaine.com`)
+- `TRANSCODAGE_JOB_RETENTION_HOURS`, `TRANSCODAGE_MAX_FILE_SIZE_MB`
+- `TRANSCODAGE_PROCESSING_DEVICE`, `TRANSCODAGE_FFMPEG_PRESET`, `TRANSCODAGE_FFMPEG_THREADS`, `TRANSCODAGE_LOG_LEVEL`
+
+---
+
+## 2quater. Intégration Frontend React (Cookie `HttpOnly` + `<video>`)
+
+L'API supporte les **2 modes en parallèle** :
+- **React / Navigateur** : `POST /auth/login` pose un cookie `HttpOnly` (`transcodage_access_token`) et `POST /auth/logout` le supprime. Aucun stockage dans `localStorage` nécessaire.
+- **API / Swagger / `curl`** : `Authorization: Bearer <token>` reste toujours accepté.
+
+Exemple React (`fetch` avec `credentials: "include"`) :
+
+```ts
+// Login : le cookie HttpOnly est posé automatiquement par le navigateur
+await fetch("http://127.0.0.1:8000/auth/login", {
+  method: "POST",
+  credentials: "include",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ email, password }),
+});
+
+// Upload chunké recommandé pour gros fichiers React (0% -> 100% côté client) :
+// 1) POST /jobs/transcodes (JSON) -> job_id
+// 2) Boucle PUT /jobs/transcodes/${jobId}/chunks?offset=${offset} (Blob slice 8 Mo, credentials: "include")
+// 3) POST /jobs/transcodes/${jobId}/commit -> 202 Accepted
+
+// Lecture vidéo directe dans React (streaming HTTP Range 206 + cookie HttpOnly)
+// <video controls src={`http://127.0.0.1:8000/jobs/transcodes/${jobId}/download`} />
 ```
 
 - Documentation interactive Swagger : [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-- Vérification de santé : `curl.exe http://127.0.0.1:8000/health`
+- Vérification de santé : `http://127.0.0.1:8000/health`
 
-Scénario rapide en PowerShell (register → login → upload → progression → download → delete) :
-
-```powershell
-# 1. Créer un compte + récupérer le token JWT
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/register `
-  -ContentType "application/json" `
-  -Body '{"email":"user@example.com","username":"user1","password":"mon-password-123"}'
-
-$login = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/login `
-  -ContentType "application/json" `
-  -Body '{"email":"user@example.com","password":"mon-password-123"}'
-$token = $login.access_token
-
-# 2. Soumettre une vidéo (multipart)
-$job = curl.exe -s -X POST http://127.0.0.1:8000/jobs `
-  -H "Authorization: Bearer $token" `
-  -F "file=@storage/inputs/ma_video.mkv" `
-  -F "lang=fra" `
-  -F "device=cpu" | ConvertFrom-Json
-
-# 3. Suivre l'avancement
-Invoke-RestMethod -Headers @{ Authorization = "Bearer $token" } -Uri "http://127.0.0.1:8000/jobs/$($job.job_id)"
-
-# 4. Télécharger le MP4 final une fois status=completed
-curl.exe -L -H "Authorization: Bearer $token" "http://127.0.0.1:8000/jobs/$($job.job_id)/download" -o output.mp4
-```
+*(Pour le parcours complet Bruno / Postman, consultez [run-api.md](run-api.md).)*
 
 ---
 

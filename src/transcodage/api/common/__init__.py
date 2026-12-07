@@ -5,6 +5,7 @@ from transcodage.api.common.dependencies import (
     get_auth_service,
     get_container,
     get_current_user,
+    get_inspection_service,
     get_job_service,
 )
 from transcodage.api.common.exception_handlers import register_exception_handlers
@@ -16,6 +17,7 @@ __all__ = [
     "get_auth_service",
     "get_container",
     "get_current_user",
+    "get_inspection_service",
     "get_job_service",
     "register_exception_handlers",
 ]

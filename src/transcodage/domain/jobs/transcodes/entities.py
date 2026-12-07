@@ -10,13 +10,14 @@ from transcodage.domain.common.exceptions import (
     JobNotFoundError,
     JobStateConflictError,
 )
-from transcodage.domain.jobs.value_objects import JobParameters
+from transcodage.domain.jobs.transcodes.value_objects import JobParameters
 from transcodage.domain.users.entities import User
 
 
 class JobStatus(str, Enum):
     """Cycle de vie d'un job asynchrone de normalisation."""
 
+    UPLOADING = "uploading"
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -52,6 +53,38 @@ class TranscodeJob:
     expires_at: datetime | None = None
 
     @classmethod
+    def _build_initial(
+        cls,
+        *,
+        job_id: str,
+        user: User,
+        source_filename: str,
+        input_path: Path,
+        input_size_bytes: int,
+        parameters: JobParameters,
+        status: JobStatus,
+        progress_label: str,
+    ) -> TranscodeJob:
+        user.ensure_active()
+        return cls(
+            job_id=job_id,
+            user_id=user.user_id,
+            source_filename=Path(source_filename).name or "upload.bin",
+            input_path=input_path,
+            output_path=None,
+            status=status,
+            progress_percent=0.0,
+            progress_label=progress_label,
+            preferred_audio_lang=parameters.preferred_audio_lang,
+            processing_device=parameters.processing_device,
+            ffmpeg_preset=parameters.ffmpeg_preset,
+            video_crf=parameters.video_crf,
+            segment_minutes=parameters.segment_minutes,
+            parts_spec=parameters.parts_spec,
+            input_size_bytes=input_size_bytes,
+        )
+
+    @classmethod
     def create_pending(
         cls,
         *,
@@ -63,23 +96,37 @@ class TranscodeJob:
         parameters: JobParameters,
     ) -> TranscodeJob:
         """Crée un nouveau job en attente à partir des invariants métier."""
-        user.ensure_active()
-        return cls(
+        return cls._build_initial(
             job_id=job_id,
-            user_id=user.user_id,
-            source_filename=Path(source_filename).name or "upload.bin",
+            user=user,
+            source_filename=source_filename,
             input_path=input_path,
-            output_path=None,
-            status=JobStatus.PENDING,
-            progress_percent=0.0,
-            progress_label="En attente",
-            preferred_audio_lang=parameters.preferred_audio_lang,
-            processing_device=parameters.processing_device,
-            ffmpeg_preset=parameters.ffmpeg_preset,
-            video_crf=parameters.video_crf,
-            segment_minutes=parameters.segment_minutes,
-            parts_spec=parameters.parts_spec,
             input_size_bytes=input_size_bytes,
+            parameters=parameters,
+            status=JobStatus.PENDING,
+            progress_label="En attente",
+        )
+
+    @classmethod
+    def create_uploading(
+        cls,
+        *,
+        job_id: str,
+        user: User,
+        source_filename: str,
+        input_path: Path,
+        parameters: JobParameters,
+    ) -> TranscodeJob:
+        """Crée un job initialisé en phase d'upload par morceaux."""
+        return cls._build_initial(
+            job_id=job_id,
+            user=user,
+            source_filename=source_filename,
+            input_path=input_path,
+            input_size_bytes=0,
+            parameters=parameters,
+            status=JobStatus.UPLOADING,
+            progress_label="Upload en cours",
         )
 
     def assert_owned_by(self, user: User) -> None:
@@ -87,9 +134,16 @@ class TranscodeJob:
         if self.user_id != user.user_id:
             raise AuthorizationError("Access denied")
 
+    def ensure_uploadable(self) -> None:
+        """Vérifie que le job attend toujours des morceaux binaires."""
+        if self.status != JobStatus.UPLOADING:
+            raise JobStateConflictError(
+                f"Job '{self.job_id}' is not accepting upload chunks (status={self.status.value})"
+            )
+
     def ensure_downloadable(self) -> tuple[Path, str]:
         """Vérifie que le MP4 final est prêt et disponible au téléchargement."""
-        if self.status in {JobStatus.PENDING, JobStatus.RUNNING}:
+        if self.status in {JobStatus.UPLOADING, JobStatus.PENDING, JobStatus.RUNNING}:
             raise JobStateConflictError("Job is not finished yet")
         if self.status != JobStatus.COMPLETED:
             raise JobStateConflictError(

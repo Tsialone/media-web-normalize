@@ -31,12 +31,16 @@ src/transcodage/
 │   ├── common/                   # Exceptions métier (TranscodeError...) + StorageBackend
 │   ├── users/                    # Entité User + Port UserRepository
 │   ├── auth/                     # Ports PasswordHasherPort, TokenServicePort
-│   ├── jobs/                     # TranscodeJob, JobStatus, JobParameters, Ports ségrégués
+│   ├── jobs/
+│   │   └── transcodes/            # TranscodeJob, JobStatus, JobParameters, Ports ségrégués
 │   └── media/                    # Moteur vidéo FFmpeg (BaseVideo, SourceVideo, VideoSegment, WebCompatibilityEvaluator, NormalizationPlanner...)
 │
 ├── services/                     # Couche Application (Use Cases 100% Python pur)
 │   ├── auth/                     # AuthService (register, authenticate, verify_token)
-│   └── jobs/                     # JobService (submit_upload, get_owned_job, get_download_target, delete_owned_job)
+│   ├── jobs/
+│   │   └── transcodes/           # JobService (uploads chunkés, gestion et suppression des jobs)
+│   └── media/
+│       └── inspections/          # MediaInspectionService (santé, profil, matrice Web, décision)
 │
 ├── infrastructure/               # Adaptateurs techniques implémentant les Ports (aucun .py nu)
 │   ├── persistence/              # DatabaseManager + ORM SQLAlchemy + Alembic + User/Job Repositories
@@ -51,7 +55,10 @@ src/transcodage/
 └── api/                          # Adaptateur HTTP FastAPI découpé par domaine métier
     ├── common/                   # AppContainer, dependencies, exception_handlers
     ├── auth/                     # DTOs + AuthController (/auth/*)
-    ├── jobs/                     # DTOs + JobsController (/jobs/*)
+    ├── jobs/
+    │   └── transcodes/           # DTOs + JobsController (/jobs/transcodes/*)
+    ├── media/
+    │   └── inspections/          # DTOs + MediaInspectionsController (/media/inspections/*)
     ├── system/                   # DTOs + SystemController (/health)
     └── app.py                    # Point d'entrée Uvicorn create_app()
 ```
@@ -82,7 +89,7 @@ En cas d'erreur métier (`AuthorizationError`, `JobStateConflictError`, `JobNotF
 
 ## 4. Ports ségrégués (ISP) pour les Jobs
 
-Plutôt qu'une seule interface géante à 15+ méthodes, `domain/jobs/ports.py` sépare les contrats selon le consommateur réel :
+Plutôt qu'une seule interface géante à 15+ méthodes, `domain/jobs/transcodes/ports.py` sépare les contrats selon le consommateur réel :
 
 - **`JobReadStore`** (`get`, `list_by_user`, `count_by_status`) : lecture côté applicatif.
 - **`JobWriteStore`** (`enqueue`, `delete_job`) : création et suppression applicatives.
@@ -98,7 +105,7 @@ Côté infrastructure, `SQLAlchemyJobRepository` satisfait structurellement ces 
 Exemple pour ajouter **les quotas / abonnements (`billing/`)** ou **les webhooks (`webhooks/`)** :
 
 1. Créer `domain/<nouveau_metier>/` (`entities.py`, `value_objects.py`, `policies.py`, `ports.py`, `__init__.py`).
-2. Ajouter les éventuelles exceptions héritant de `TranscodeError` dans `domain/exceptions.py` et les mapper dans `api/common/exception_handlers.py`.
+2. Ajouter les éventuelles exceptions héritant de `TranscodeError` dans `domain/common/exceptions.py` et les mapper dans `api/common/exception_handlers.py`.
 3. Créer `services/<nouveau_metier>/` pour orchestrer les cas d'usage (ou appeler une policy du domaine depuis `JobService`).
 4. Implémenter les nouveaux adaptateurs dans `infrastructure/` + migration Alembic dans `migrations/versions/`.
 5. Exposer si besoin `api/<nouveau_metier>/` (`schemas.py`, `controller.py`, `__init__.py`) et enregistrer son contrôleur dans `api/app.py`.

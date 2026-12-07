@@ -7,7 +7,7 @@ import threading
 
 from sqlalchemy import delete, func, select, update
 
-from transcodage.domain.common.exceptions import JobNotFoundError
+from transcodage.domain.common.exceptions import JobNotFoundError, JobStateConflictError
 from transcodage.domain.jobs import JobStatus, TranscodeJob
 from transcodage.infrastructure.persistence.database import (
     DatabaseManager,
@@ -59,6 +59,41 @@ class SQLAlchemyJobRepository:
         )
         with self._lock, self._db.session_scope() as session:
             session.add(record)
+            session.flush()
+            return self._to_domain(record)
+
+    def update_upload_bytes(
+        self,
+        job_id: str,
+        input_size_bytes: int,
+        progress_label: str = "Upload en cours",
+    ) -> TranscodeJob:
+        """Met à jour la taille reçue pendant un upload par morceaux."""
+        with self._lock, self._db.session_scope() as session:
+            record = self._require_record(session, job_id)
+            if record.status != JobStatus.UPLOADING.value:
+                raise JobStateConflictError(
+                    f"Job '{job_id}' is not uploading (status={record.status})"
+                )
+            record.input_size_bytes = int(input_size_bytes)
+            record.progress_label = progress_label
+            record.updated_at = utcnow()
+            session.flush()
+            return self._to_domain(record)
+
+    def mark_upload_committed(self, job_id: str, *, input_size_bytes: int) -> TranscodeJob:
+        """Passe un job `UPLOADING` à `PENDING` dès que tous les morceaux sont reçus."""
+        with self._lock, self._db.session_scope() as session:
+            record = self._require_record(session, job_id)
+            if record.status != JobStatus.UPLOADING.value:
+                raise JobStateConflictError(
+                    f"Job '{job_id}' cannot be committed from status '{record.status}'"
+                )
+            record.status = JobStatus.PENDING.value
+            record.input_size_bytes = int(input_size_bytes)
+            record.progress_percent = 0.0
+            record.progress_label = "En attente"
+            record.updated_at = utcnow()
             session.flush()
             return self._to_domain(record)
 

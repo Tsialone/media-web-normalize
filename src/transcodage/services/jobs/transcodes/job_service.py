@@ -64,6 +64,95 @@ class JobService:
         logger.info("Submitted transcoding job_id=%s for user_id=%s", created.job_id, user.user_id)
         return created
 
+    def init_chunked_upload(
+        self,
+        user: User,
+        *,
+        filename: str,
+        parameters: JobParameters,
+    ) -> TranscodeJob:
+        """Initialise un job en phase `UPLOADING` sans attendre de binaire."""
+        user.ensure_active()
+        job_id = uuid4().hex
+        input_path = self._storage.prepare_upload_target(job_id, filename)
+        try:
+            job = TranscodeJob.create_uploading(
+                job_id=job_id,
+                user=user,
+                source_filename=filename,
+                input_path=input_path,
+                parameters=parameters,
+            )
+            created = self._write_store.enqueue(job)
+        except Exception:
+            self._storage.delete_input_dir(job_id)
+            raise
+
+        logger.info("Initialized chunked upload job_id=%s for user_id=%s", created.job_id, user.user_id)
+        return created
+
+    def append_upload_chunk(
+        self,
+        user: User,
+        *,
+        job_id: str,
+        data: bytes,
+        offset: int | None = None,
+        refresh_record: bool = True,
+    ) -> int:
+        """Ajoute un morceau binaire sur un job `UPLOADING` appartenant à l'utilisateur."""
+        job = self.get_owned_job(user, job_id)
+        job.ensure_uploadable()
+        return self.write_stream_chunk(
+            job,
+            data,
+            offset=offset,
+            refresh_record=refresh_record,
+        )
+
+    def write_stream_chunk(
+        self,
+        job: TranscodeJob,
+        data: bytes,
+        *,
+        offset: int | None = None,
+        refresh_record: bool = False,
+    ) -> int:
+        """Écrit un bloc déjà autorisé sans repasser par les vérifications DB à chaque chunk."""
+        total_bytes = self._storage.append_upload_chunk(
+            job.input_path,
+            data,
+            expected_offset=offset,
+        )
+        if refresh_record:
+            self._write_store.update_upload_bytes(job.job_id, total_bytes)
+        return total_bytes
+
+    def prepare_owned_upload_target(self, user: User, job_id: str) -> TranscodeJob:
+        """Vérifie propriété et statut `UPLOADING` avant streaming asynchrone."""
+        job = self.get_owned_job(user, job_id)
+        job.ensure_uploadable()
+        return job
+
+    def refresh_upload_bytes(self, job_id: str, total_bytes: int) -> TranscodeJob:
+        """Met à jour la taille reçue après écriture streamée."""
+        return self._write_store.update_upload_bytes(job_id, total_bytes)
+
+    def commit_chunked_upload(self, user: User, *, job_id: str) -> TranscodeJob:
+        """Finalise l'upload chunké/streamé et réveille le worker."""
+        job = self.get_owned_job(user, job_id)
+        job.ensure_uploadable()
+        _, size_bytes = self._storage.finalize_upload(job.input_path)
+        committed = self._write_store.mark_upload_committed(job_id, input_size_bytes=size_bytes)
+        self._notifier.notify()
+        logger.info(
+            "Committed chunked upload job_id=%s (%d bytes) for user_id=%s",
+            job_id,
+            size_bytes,
+            user.user_id,
+        )
+        return committed
+
     def list_user_jobs(self, user: User, *, limit: int = 50) -> list[TranscodeJob]:
         """Liste les jobs appartenant uniquement à l'utilisateur courant."""
         user.ensure_active()

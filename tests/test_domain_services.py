@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import io
 from pathlib import Path
@@ -69,6 +70,29 @@ class _InMemoryJobRepo:
             counts[job.status] += 1
         return counts
 
+    def update_upload_bytes(
+        self,
+        job_id: str,
+        input_size_bytes: int,
+        progress_label: str = "Upload en cours",
+    ) -> TranscodeJob:
+        job = self._jobs[job_id]
+        updated = replace(job, input_size_bytes=input_size_bytes, progress_label=progress_label)
+        self._jobs[job_id] = updated
+        return updated
+
+    def mark_upload_committed(self, job_id: str, *, input_size_bytes: int) -> TranscodeJob:
+        job = self._jobs[job_id]
+        updated = replace(
+            job,
+            status=JobStatus.PENDING,
+            input_size_bytes=input_size_bytes,
+            progress_percent=0.0,
+            progress_label="En attente",
+        )
+        self._jobs[job_id] = updated
+        return updated
+
     def delete_job(self, job_id: str) -> bool:
         return self._jobs.pop(job_id, None) is not None
 
@@ -81,6 +105,33 @@ class _InMemoryStorage(StorageBackend):
         self.max_bytes = max_bytes
         self.deleted_inputs: list[str] = []
         self.deleted_jobs: list[str] = []
+
+    def prepare_upload_target(self, job_id: str, filename: str) -> Path:
+        target = self.root / job_id / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target
+
+    def append_upload_chunk(
+        self,
+        dest_path: Path,
+        data: bytes,
+        *,
+        expected_offset: int | None = None,
+    ) -> int:
+        current = dest_path.stat().st_size if dest_path.is_file() else 0
+        if expected_offset is not None and expected_offset != current:
+            raise JobStateConflictError("Offset mismatch")
+        if current + len(data) > self.max_bytes:
+            raise ResourceLimitError("Too large")
+        with dest_path.open("ab") as handle:
+            handle.write(data)
+        return current + len(data)
+
+    def finalize_upload(self, dest_path: Path) -> tuple[Path, int]:
+        size = dest_path.stat().st_size if dest_path.is_file() else 0
+        if size <= 0:
+            raise InvalidMediaError("Empty upload")
+        return dest_path, size
 
     def save_upload(self, job_id: str, filename: str, stream) -> tuple[Path, int]:
         data = stream.read()
@@ -250,6 +301,26 @@ class DomainAndServicesUnitTests(unittest.TestCase):
             service.delete_owned_job(user, job.job_id)
             self.assertIn(job.job_id, storage.deleted_jobs)
             self.assertFalse(out_file.exists())
+
+            chunk_job = service.init_chunked_upload(
+                user,
+                filename="big_movie.mkv",
+                parameters=JobParameters(processing_device="cpu"),
+            )
+            self.assertEqual(chunk_job.status, JobStatus.UPLOADING)
+            self.assertEqual(notifier.notifications, 1)
+
+            total = service.append_upload_chunk(user, job_id=chunk_job.job_id, data=b"part1-", offset=0)
+            self.assertEqual(total, 6)
+            with self.assertRaises(JobStateConflictError):
+                service.append_upload_chunk(user, job_id=chunk_job.job_id, data=b"bad", offset=99)
+            total = service.append_upload_chunk(user, job_id=chunk_job.job_id, data=b"part2", offset=6)
+            self.assertEqual(total, 11)
+
+            committed = service.commit_chunked_upload(user, job_id=chunk_job.job_id)
+            self.assertEqual(committed.status, JobStatus.PENDING)
+            self.assertEqual(committed.input_size_bytes, 11)
+            self.assertEqual(notifier.notifications, 2)
 
 
 if __name__ == "__main__":

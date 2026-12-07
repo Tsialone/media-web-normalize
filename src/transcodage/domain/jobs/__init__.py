@@ -1,13 +1,14 @@
-"""Domaine métier de la file de transcodage et de ses contrats."""
+"""Domaines des tâches asynchrones (`jobs/transcodes`, extensible vers d'autres types de jobs)."""
 
-from transcodage.domain.jobs.entities import JobStatus, TranscodeJob
-from transcodage.domain.jobs.ports import (
+from transcodage.domain.jobs.transcodes import (
+    JobParameters,
     JobQueueNotifier,
     JobReadStore,
+    JobStatus,
     JobWriteStore,
+    TranscodeJob,
     WorkerJobStore,
 )
-from transcodage.domain.jobs.value_objects import JobParameters
 
 __all__ = [
     "JobParameters",

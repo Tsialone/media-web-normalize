@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from transcodage.domain.jobs.entities import JobStatus, TranscodeJob
+from transcodage.domain.jobs.transcodes.entities import JobStatus, TranscodeJob
 
 
 class JobReadStore(Protocol):
@@ -24,6 +24,17 @@ class JobWriteStore(Protocol):
     """Port d'écriture applicative des jobs."""
 
     def enqueue(self, job: TranscodeJob) -> TranscodeJob:
+        ...
+
+    def update_upload_bytes(
+        self,
+        job_id: str,
+        input_size_bytes: int,
+        progress_label: str = "Upload en cours",
+    ) -> TranscodeJob:
+        ...
+
+    def mark_upload_committed(self, job_id: str, *, input_size_bytes: int) -> TranscodeJob:
         ...
 
     def delete_job(self, job_id: str) -> bool:

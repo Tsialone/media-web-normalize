@@ -4,10 +4,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from transcodage.api.auth import AuthController
 from transcodage.api.common import WorkerFactory, build_container, register_exception_handlers
 from transcodage.api.jobs import JobsController
+from transcodage.api.media import MediaInspectionsController
 from transcodage.api.system import SystemController
 from transcodage.config.settings import PipelineConfig
 from transcodage.infrastructure.media import CommandRunner
@@ -20,7 +22,7 @@ def create_app(
     worker_factory: WorkerFactory | None = None,
 ) -> FastAPI:
     """Assemble l'application FastAPI à partir du conteneur et des contrôleurs métier."""
-    resolved_config = config or PipelineConfig()
+    resolved_config = config or PipelineConfig.from_env()
     container = build_container(
         resolved_config,
         runner=runner,
@@ -44,9 +46,22 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.container = container
+    if resolved_config.cors_allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(resolved_config.cors_allowed_origins),
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
     register_exception_handlers(app)
 
-    for controller in (SystemController(), AuthController(), JobsController()):
+    for controller in (
+        SystemController(),
+        AuthController(),
+        JobsController(),
+        MediaInspectionsController(),
+    ):
         app.include_router(controller.router)
 
     return app

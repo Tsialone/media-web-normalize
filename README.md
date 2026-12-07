@@ -2,7 +2,7 @@
 
 Pipeline Python orienté objet destiné à normaliser n'importe quelle vidéo en entrée vers un **MP4 universel ultra-optimisé pour le web** (`H.264` + `AAC` + `faststart`), conçu pour fonctionner de manière fiable sous **ressources matérielles limitées** (1–2 vCPU, 1–2 Go de RAM, sans GPU).
 
-> **État actuel** : **Sprint 2 terminé** — inspection complète, matrice de compatibilité Web, moteur de décision (`REMUX` / `TRANSCODE_*`) et normalisation MP4 Web opérationnels via [main.py](main.py) (voir [run.md](run.md)).
+> **État actuel** : **Sprint 3 terminé** — Moteur CLI ([main.py](main.py)), **API REST FastAPI** sécurisée (JWT Bearer, ownership par utilisateur), **file persistante SQLite + Alembic**, **worker séquentiel 1-job** avec progression temps réel, et déploiement **Docker** pour petit VPS (voir [run.md](run.md) et [run-web.md](run-web.md)).
 
 ---
 
@@ -23,38 +23,27 @@ ffprobe -version
 
 ## Architecture du projet
 
-Le projet suit une séparation claire entre **métier (`domain/`)**, **plomberie système (`infrastructure/`)**, **configuration (`config/`)** et **orchestration (`pipeline/`)** :
+Le projet suit une **architecture Hexagonale (Ports & Adapters) modulaire par domaine métier** détaillée dans [contexts/architecture.md](contexts/architecture.md) :
 
 ```text
 transcodage/
-├── contexts/                   # Documents de cadrage, contraintes et workflow
-│   ├── context.md
-│   ├── problems.md
-│   └── workflow-dev.md
-├── storage/                    # Dossiers médias et logs locaux (ignorés par Git)
-│   ├── inputs/                 # Déposez ici vos vidéos sources à tester
-│   ├── logs/                   # Fichiers de logs rotatifs (transcodage.log)
-│   ├── outputs/                # Vidéos MP4 normalisées pour le web
-│   └── segments/               # Segments générés par job (<job_id>/)
-├── todos/                      # Suivi des sprints
-│   ├── sprint-1.md
-│   └── sprint-2.md
-├── main.py                     # Point d'entrée CLI (normalize, check-web, inspect, check, split)
-├── run.md                      # Guide des commandes d'exécution
+├── contexts/                   # Cadrage, architecture, problèmes et workflow
+├── migrations/                 # Migrations Alembic (users, jobs)
+├── storage/                    # Stockage local, SQLite et logs (ignoré par Git)
+├── todos/                      # Suivi des sprints (sprint-1.md .. sprint-3.md)
+├── main.py                     # CLI (normalize, check-web, inspect, check, split, migrate, serve)
+├── Dockerfile / docker-compose.yml  # Déploiement petit VPS (1.5 vCPU, 1536 Mo RAM)
+├── run.md & run-web.md         # Guides d'exécution CLI, API FastAPI et Docker
 ├── src/transcodage/
-│   ├── config/                 # Configuration typée (PipelineConfig)
-│   ├── domain/                 # Modèles, exceptions et entités vidéo OOP
-│   │   ├── exceptions.py       # TranscodeError et sous-classes métier
-│   │   ├── models.py           # HealthReport, MediaProfile, ContainerInfo, etc.
-│   │   └── video.py            # BaseVideo (mère) -> SourceVideo & VideoSegment
-│   ├── infrastructure/         # Interface système & gestion disque
-│   │   ├── runner.py           # CommandRunner (Protocol) & SubprocessMediaRunner
-│   │   └── workspace.py        # Dossier temporaire isolé par job (Workspace)
-│   └── pipeline/               # Orchestration du flux d'analyse
-│       └── inspection.py       # InspectionPipeline
-├── tests/                      # Tests unitaires
-│   └── test_skeleton.py
-└── pyproject.toml              # Métadonnées et configuration du package Python
+│   ├── config/                 # Configuration typée & variables d'env (PipelineConfig.from_env)
+│   ├── domain/                 # Cœur métier pur + Ports (common/, users/, auth/, jobs/, media/)
+│   ├── services/               # Cas d'usage applicatifs purs (auth/, jobs/)
+│   ├── infrastructure/         # Adaptateurs (persistence/, security/, storage/, media/, observability/)
+│   ├── pipeline/               # Orchestration vidéo (inspection.py, normalization.py)
+│   ├── worker/                 # Worker séquentiel 1-job (transcode_worker.py)
+│   └── api/                    # Adaptateur HTTP FastAPI par domaine (common/, auth/, jobs/, system/, app.py)
+├── tests/                      # 81 tests unitaires et d'intégration
+└── pyproject.toml              # Dépendances et métadonnées Python
 ```
 
 ### Modèle Orienté Objet
@@ -92,28 +81,35 @@ Le dossier `storage/` est ignoré dans [.gitignore](.gitignore) pour éviter d'e
 
 ## Prise en main & Tests
 
-Le cœur actuel n'utilise aucune dépendance externe Python (bibliothèque standard uniquement).
+### Installation locale (avec `.venv`)
 
-### Lancer les tests (sans installation requise)
+```bash
+pip install -e ".[dev]"
+```
+
+### Lancer les tests (unitaires + intégration FFmpeg + API FastAPI)
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-### Installation en mode développement *(optionnel)*
-
-Si vous souhaitez installer le package localement et utiliser `pytest` / `ruff` :
+### Démarrer l'API Web & le Worker
 
 ```bash
-pip install -e ".[dev]"
-pytest
+# En local
+python main.py serve --host 127.0.0.1 --port 8000
+
+# Ou via Docker (petit VPS)
+docker compose up --build -d
 ```
 
 ---
 
 ## Documentation & Suivi
 
+- **Architecture Hexagonale & Domaines** : [contexts/architecture.md](contexts/architecture.md)
 - **Cadrage projet & contraintes ressources** : [contexts/context.md](contexts/context.md)
 - **Problématiques web, multi-langue, sous-titres & entrées piégées** : [contexts/problems.md](contexts/problems.md)
 - **Workflow d'analyse & de décision** : [contexts/workflow-dev.md](contexts/workflow-dev.md)
-- **Plan d'implémentation Sprint 1** : [todos/sprint-1.md](todos/sprint-1.md)
+- **Guides d'exécution** : [run.md](run.md) (CLI) · [run-web.md](run-web.md) (API FastAPI & Docker)
+- **Suivi Sprints** : [todos/sprint-1.md](todos/sprint-1.md) · [todos/sprint-2.md](todos/sprint-2.md) · [todos/sprint-3.md](todos/sprint-3.md)

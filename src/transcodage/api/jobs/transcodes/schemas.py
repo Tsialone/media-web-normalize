@@ -2,9 +2,32 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from transcodage.domain.jobs import JobStatus, TranscodeJob
+
+
+class ChunkedUploadInitRequest(BaseModel):
+    """Paramètres d'initialisation d'un upload asynchrone par morceaux."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    filename: str = Field(min_length=1, max_length=255)
+    lang: str | None = Field(default=None, max_length=16)
+    device: str = Field(default="cpu", max_length=16)
+    preset: str = Field(default="veryfast", max_length=32)
+    crf: int = Field(default=23, ge=0, le=51)
+    minutes: int = Field(default=5, ge=1)
+    parts: str | None = Field(default=None, max_length=64)
+
+
+class ChunkUploadResponse(BaseModel):
+    """État après réception d'un morceau binaire ou d'un flux streamé."""
+
+    job_id: str
+    status: JobStatus
+    received_bytes: int
+    progress_label: str | None = None
 
 
 class JobCreateResponse(BaseModel):
@@ -55,7 +78,7 @@ class JobStatusResponse(BaseModel):
     @classmethod
     def from_domain(cls, job: TranscodeJob) -> JobStatusResponse:
         download_url = (
-            f"/jobs/{job.job_id}/download"
+            f"/jobs/transcodes/{job.job_id}/download"
             if job.status == JobStatus.COMPLETED and job.output_path is not None
             else None
         )

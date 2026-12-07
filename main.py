@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 _SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(_SRC_DIR) not in sys.path:
@@ -13,6 +15,7 @@ if str(_SRC_DIR) not in sys.path:
 from transcodage import (  # noqa: E402
     CommandRunner,
     CompatibilityMatrixReport,
+    DatabaseManager,
     HealthReport,
     InspectionPipeline,
     InspectionResult,
@@ -27,6 +30,7 @@ from transcodage import (  # noqa: E402
     SubprocessMediaRunner,
     TranscodeError,
     Workspace,
+    create_app,
 )
 
 _LOG_LEVEL_CHOICES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -39,9 +43,11 @@ class TranscodeCLI:
         self,
         runner: CommandRunner | None = None,
         configure_logging: bool = True,
+        server_runner: Callable[[PipelineConfig, str, int, bool], None] | None = None,
     ) -> None:
         self._custom_runner = runner
         self._configure_logging = configure_logging
+        self._server_runner = server_runner
 
     def run(self, argv: list[str] | None = None) -> int:
         """Point d'entrée principal de la CLI."""
@@ -54,6 +60,8 @@ class TranscodeCLI:
             "inspect": self._handle_inspect,
             "check-web": self._handle_check_web,
             "normalize": self._handle_normalize,
+            "migrate": self._handle_migrate,
+            "serve": self._handle_serve,
         }
         return handlers[args.command](args)
 
@@ -250,6 +258,49 @@ class TranscodeCLI:
             action="store_true",
             dest="as_json",
             help="Afficher le résultat de normalisation au format JSON",
+        )
+
+        migrate_parser = subparsers.add_parser(
+            "migrate",
+            parents=[logging_parent],
+            help="Appliquer les migrations Alembic sur la base SQLite/SQLAlchemy",
+        )
+        migrate_parser.add_argument(
+            "--target",
+            default="head",
+            help="Révision Alembic cible (défaut: head)",
+        )
+        migrate_parser.add_argument(
+            "--database-url",
+            default=None,
+            help="URL SQLAlchemy (défaut: TRANSCODAGE_DATABASE_URL ou storage/transcodage.db)",
+        )
+
+        serve_parser = subparsers.add_parser(
+            "serve",
+            parents=[logging_parent],
+            help="Démarrer l'API REST FastAPI et le worker séquentiel (1 job à la fois)",
+        )
+        serve_parser.add_argument(
+            "--host",
+            default="0.0.0.0",
+            help="Adresse d'écoute HTTP (défaut: 0.0.0.0)",
+        )
+        serve_parser.add_argument(
+            "--port",
+            type=int,
+            default=8000,
+            help="Port d'écoute HTTP (défaut: 8000)",
+        )
+        serve_parser.add_argument(
+            "--database-url",
+            default=None,
+            help="URL SQLAlchemy (défaut: TRANSCODAGE_DATABASE_URL ou storage/transcodage.db)",
+        )
+        serve_parser.add_argument(
+            "--reload",
+            action="store_true",
+            help="Activer le rechargement automatique en développement",
         )
 
         return parser
@@ -626,6 +677,61 @@ class TranscodeCLI:
                 f"| score={result.output_compatibility.score_percent:.1f}%"
             )
 
+        return 0
+
+    def _handle_migrate(self, args: argparse.Namespace) -> int:
+        config = PipelineConfig.from_env(
+            database_url=args.database_url,
+            log_level=args.log_level,
+            log_to_file=not args.no_log_file,
+        )
+        self._setup_logging(config)
+        db = DatabaseManager(config.database_url)
+        try:
+            db.run_migrations(target_revision=args.target)
+        finally:
+            db.dispose()
+        print(f"Migrations Alembic appliquées ({args.target}) -> {config.database_url}")
+        return 0
+
+    def _handle_serve(self, args: argparse.Namespace) -> int:
+        if not 1 <= args.port <= 65535:
+            print("Erreur de paramètre : port must be between 1 and 65535", file=sys.stderr)
+            return 1
+        config = PipelineConfig.from_env(
+            database_url=args.database_url,
+            log_level=args.log_level,
+            log_to_file=not args.no_log_file,
+        )
+        self._setup_logging(config)
+
+        if self._server_runner is not None:
+            self._server_runner(config, args.host, args.port, bool(args.reload))
+            return 0
+
+        upload_tmp_dir = Path(config.default_api_inputs_dir).parent / "tmp_uploads"
+        upload_tmp_dir.mkdir(parents=True, exist_ok=True)
+        tempfile.tempdir = str(upload_tmp_dir)
+
+        import uvicorn
+
+        if args.reload:
+            uvicorn.run(
+                "transcodage.api.app:create_app",
+                factory=True,
+                host=args.host,
+                port=args.port,
+                reload=True,
+                log_level=config.log_level.lower(),
+            )
+        else:
+            app = create_app(config=config, runner=self._create_runner(config))
+            uvicorn.run(
+                app,
+                host=args.host,
+                port=args.port,
+                log_level=config.log_level.lower(),
+            )
         return 0
 
 

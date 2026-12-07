@@ -8,11 +8,15 @@ from typing import BinaryIO
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain.common.storage_port import StorageBackend
-from transcodage.domain.common.exceptions import InvalidMediaError, ResourceLimitError
+from transcodage.domain.common.exceptions import (
+    InvalidMediaError,
+    JobStateConflictError,
+    ResourceLimitError,
+)
 
 logger = logging.getLogger(__name__)
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_CHUNK_SIZE_BYTES = 64 * 1024
+_CHUNK_SIZE_BYTES = 4 * 1024 * 1024
 
 
 class LocalStorageBackend:
@@ -29,12 +33,61 @@ class LocalStorageBackend:
         cleaned = _SAFE_FILENAME_RE.sub("_", raw_name).strip("._")
         return cleaned or "video.bin"
 
-    def save_upload(self, job_id: str, filename: str, stream: BinaryIO) -> tuple[Path, int]:
-        """Sauvegarde un upload en streaming avec contrôle strict de taille max."""
+    def prepare_upload_target(self, job_id: str, filename: str) -> Path:
+        """Prépare le chemin destination isolé sous `storage/api_inputs/<job_id>/`."""
         safe_name = self.sanitize_filename(filename)
         job_dir = self._inputs_root / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = job_dir / safe_name
+        return job_dir / safe_name
+
+    def append_upload_chunk(
+        self,
+        dest_path: Path,
+        data: bytes,
+        *,
+        expected_offset: int | None = None,
+    ) -> int:
+        """Ajoute un bloc binaire en vérifiant l'offset et le plafond anti-DoS."""
+        resolved_root = self._inputs_root.resolve()
+        resolved_dest = Path(dest_path).resolve()
+        if not resolved_dest.is_relative_to(resolved_root):
+            raise InvalidMediaError("Invalid upload target path")
+
+        resolved_dest.parent.mkdir(parents=True, exist_ok=True)
+        current_size = resolved_dest.stat().st_size if resolved_dest.is_file() else 0
+        if expected_offset is not None and expected_offset != current_size:
+            raise JobStateConflictError(
+                f"Chunk offset mismatch: expected {current_size}, got {expected_offset}"
+            )
+
+        new_size = current_size + len(data)
+        max_bytes = self._config.max_file_size_bytes
+        if new_size > max_bytes:
+            shutil.rmtree(resolved_dest.parent, ignore_errors=True)
+            raise ResourceLimitError(
+                f"Uploaded file exceeds max size limit ({max_bytes} bytes)"
+            )
+
+        if data:
+            with resolved_dest.open("ab") as handle:
+                handle.write(data)
+        elif not resolved_dest.exists():
+            resolved_dest.touch()
+        return new_size
+
+    def finalize_upload(self, dest_path: Path) -> tuple[Path, int]:
+        """Vérifie qu'un upload chunké/streamé est complet et non vide."""
+        resolved_dest = Path(dest_path)
+        size_bytes = resolved_dest.stat().st_size if resolved_dest.is_file() else 0
+        if size_bytes <= 0:
+            shutil.rmtree(resolved_dest.parent, ignore_errors=True)
+            raise InvalidMediaError("Uploaded video file is empty")
+        return resolved_dest, size_bytes
+
+    def save_upload(self, job_id: str, filename: str, stream: BinaryIO) -> tuple[Path, int]:
+        """Sauvegarde un upload en streaming avec contrôle strict de taille max."""
+        dest_path = self.prepare_upload_target(job_id, filename)
+        job_dir = dest_path.parent
 
         max_bytes = self._config.max_file_size_bytes
         total_bytes = 0

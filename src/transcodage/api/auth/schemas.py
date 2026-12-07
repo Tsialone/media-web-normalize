@@ -72,3 +72,9 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in_seconds: int
     user: UserResponse
+
+
+class LogoutResponse(BaseModel):
+    """Confirmation de déconnexion côté navigateur."""
+
+    logged_out: bool = True

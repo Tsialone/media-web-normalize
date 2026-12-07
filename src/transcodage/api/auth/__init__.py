@@ -3,6 +3,7 @@
 from transcodage.api.auth.controller import AuthController
 from transcodage.api.auth.schemas import (
     LoginRequest,
+    LogoutResponse,
     RegisterRequest,
     TokenResponse,
     UserResponse,
@@ -11,6 +12,7 @@ from transcodage.api.auth.schemas import (
 __all__ = [
     "AuthController",
     "LoginRequest",
+    "LogoutResponse",
     "RegisterRequest",
     "TokenResponse",
     "UserResponse",

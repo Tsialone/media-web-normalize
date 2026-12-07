@@ -72,7 +72,7 @@ from transcodage.pipeline import (
     NormalizationPipeline,
     SegmentInspection,
 )
-from transcodage.services import AuthService, JobService
+from transcodage.services import AuthService, JobService, MediaInspectionOutcome, MediaInspectionService
 from transcodage.worker import TranscodeWorker
 
 __all__ = [
@@ -109,6 +109,8 @@ __all__ = [
     "LocalStorageBackend",
     "LogProgressReporter",
     "LoggingConfigurator",
+    "MediaInspectionOutcome",
+    "MediaInspectionService",
     "MediaProfile",
     "MediaSplitError",
     "NormalizationAction",

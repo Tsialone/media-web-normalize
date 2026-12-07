@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import os
 from pathlib import Path
 import tempfile
 
@@ -8,6 +9,7 @@ import tempfile
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _VALID_HEALTH_MODES = frozenset({"sample", "full"})
 _VALID_DEVICES = frozenset({"cpu", "gpu", "auto"})
+_VALID_COOKIE_SAMESITE = frozenset({"lax", "strict", "none"})
 _VALID_GPU_ENCODERS = frozenset({
     "auto",
     "h264_nvenc",
@@ -85,6 +87,15 @@ class PipelineConfig:
     database_url: str = "sqlite:///storage/transcodage.db"
     jwt_secret_key: str = "dev-insecure-change-me-in-prod"
     jwt_expire_minutes: int = 1440
+    auth_cookie_name: str = "transcodage_access_token"
+    auth_cookie_secure: bool = False
+    auth_cookie_samesite: str = "lax"
+    cors_allowed_origins: tuple[str, ...] = (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    )
     job_retention_hours: int = 24
     log_level: str = "INFO"
     log_to_file: bool = True
@@ -142,8 +153,85 @@ class PipelineConfig:
             raise ValueError("jwt_secret_key cannot be empty")
         if self.jwt_expire_minutes <= 0:
             raise ValueError("jwt_expire_minutes must be strictly positive")
+        if not self.auth_cookie_name.strip():
+            raise ValueError("auth_cookie_name cannot be empty")
+        if self.auth_cookie_samesite.lower() not in _VALID_COOKIE_SAMESITE:
+            raise ValueError(
+                f"Unsupported auth_cookie_samesite: {self.auth_cookie_samesite!r}"
+            )
+        if "*" in self.cors_allowed_origins:
+            raise ValueError("Wildcard '*' cannot be used in cors_allowed_origins with credentials")
         if self.job_retention_hours <= 0:
             raise ValueError("job_retention_hours must be strictly positive")
+
+    @classmethod
+    def from_env(cls, **overrides: object) -> PipelineConfig:
+        """Construit une configuration depuis les variables d'environnement TRANSCODAGE_*."""
+        defaults = cls()
+        storage_root = os.getenv("TRANSCODAGE_STORAGE_DIR")
+        kwargs: dict[str, object] = {}
+
+        if storage_root:
+            root = Path(storage_root)
+            kwargs.update(
+                default_source_dir=root / "inputs",
+                default_segments_dir=root / "segments",
+                default_output_dir=root / "outputs",
+                default_api_inputs_dir=root / "api_inputs",
+                default_logs_dir=root / "logs",
+            )
+
+        str_env_map = {
+            "TRANSCODAGE_DATABASE_URL": "database_url",
+            "TRANSCODAGE_JWT_SECRET_KEY": "jwt_secret_key",
+            "TRANSCODAGE_AUTH_COOKIE_NAME": "auth_cookie_name",
+            "TRANSCODAGE_AUTH_COOKIE_SAMESITE": "auth_cookie_samesite",
+            "TRANSCODAGE_PROCESSING_DEVICE": "processing_device",
+            "TRANSCODAGE_FFMPEG_PRESET": "ffmpeg_preset",
+            "TRANSCODAGE_LOG_LEVEL": "log_level",
+            "TRANSCODAGE_PREFERRED_AUDIO_LANG": "preferred_audio_lang",
+        }
+        for env_name, attr_name in str_env_map.items():
+            raw_val = os.getenv(env_name)
+            if raw_val is not None and raw_val.strip():
+                kwargs[attr_name] = raw_val.strip()
+
+        raw_secure = os.getenv("TRANSCODAGE_AUTH_COOKIE_SECURE")
+        if raw_secure is not None and raw_secure.strip():
+            kwargs["auth_cookie_secure"] = raw_secure.strip().lower() in {"1", "true", "yes", "on"}
+
+        raw_origins = os.getenv("TRANSCODAGE_CORS_ORIGINS")
+        if raw_origins is not None:
+            kwargs["cors_allowed_origins"] = tuple(
+                origin.strip().rstrip("/")
+                for origin in raw_origins.split(",")
+                if origin.strip()
+            )
+
+        path_env_map = {
+            "TRANSCODAGE_OUTPUT_DIR": "default_output_dir",
+            "TRANSCODAGE_API_INPUTS_DIR": "default_api_inputs_dir",
+            "TRANSCODAGE_LOGS_DIR": "default_logs_dir",
+        }
+        for env_name, attr_name in path_env_map.items():
+            raw_val = os.getenv(env_name)
+            if raw_val is not None and raw_val.strip():
+                kwargs[attr_name] = Path(raw_val.strip())
+
+        int_env_map = {
+            "TRANSCODAGE_JWT_EXPIRE_MINUTES": "jwt_expire_minutes",
+            "TRANSCODAGE_JOB_RETENTION_HOURS": "job_retention_hours",
+            "TRANSCODAGE_MAX_FILE_SIZE_MB": "max_file_size_mb",
+            "TRANSCODAGE_FFMPEG_THREADS": "ffmpeg_threads",
+        }
+        for env_name, attr_name in int_env_map.items():
+            raw_val = os.getenv(env_name)
+            if raw_val is not None and raw_val.strip():
+                kwargs[attr_name] = int(raw_val.strip())
+
+        kwargs.update({k: v for k, v in overrides.items() if v is not None})
+        return replace(defaults, **kwargs)
+
     @property
     def segment_seconds(self) -> int:
         """Retourne la durée d'un segment en secondes."""
