@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import logging
 import math
@@ -565,6 +566,7 @@ class BaseVideo:
         progress_label: str | None = None,
         video_encoder: str | None = None,
         apply_faststart: bool | None = None,
+        on_progress: Callable[[float, str], None] | None = None,
     ) -> NormalizationResult:
         """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
         from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
@@ -602,6 +604,8 @@ class BaseVideo:
 
         try:
             if resolved_plan.action == NormalizationAction.COPY_AS_IS:
+                if on_progress is not None:
+                    on_progress(50.0, progress_label or "Copie directe")
                 if target_path.resolve() != self._path.resolve():
                     shutil.copy2(self._path, temp_output)
                     shutil.move(str(temp_output), str(target_path))
@@ -629,6 +633,7 @@ class BaseVideo:
                 reporter = LogProgressReporter(
                     total_duration_seconds=resolved_profile.container.duration_seconds,
                     label=progress_label or f"Progression ({self._path.name})",
+                    on_update=on_progress,
                 )
                 run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
                 if callable(run_with_progress):
@@ -656,6 +661,8 @@ class BaseVideo:
             if temp_output.exists():
                 temp_output.unlink(missing_ok=True)
 
+        if on_progress is not None:
+            on_progress(98.0, "Validation MP4 finale")
         output_health, output_matrix = self._validate_normalized_output(target_path)
         output_size = target_path.stat().st_size
         elapsed = time.monotonic() - started_at

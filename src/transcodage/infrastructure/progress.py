@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import time
@@ -30,6 +31,9 @@ class LogProgressReporter:
         min_percent_step: float = 10.0,
         min_interval_seconds: float = 1.5,
         target_logger: logging.Logger | None = None,
+        on_update: Callable[[float, str], None] | None = None,
+        min_update_step: float = 2.0,
+        min_update_interval: float = 1.5,
     ) -> None:
         self._total_duration = max(0.0, float(total_duration_seconds))
         self._label = label
@@ -37,8 +41,13 @@ class LogProgressReporter:
         self._min_percent_step = max(1.0, min_percent_step)
         self._min_interval_seconds = max(0.0, min_interval_seconds)
         self._logger = target_logger or logger
+        self._on_update = on_update
+        self._min_update_step = max(0.5, min_update_step)
+        self._min_update_interval = max(0.0, min_update_interval)
         self._last_logged_percent: float = -1.0
         self._last_logged_at: float = 0.0
+        self._last_emitted_percent: float = -1.0
+        self._last_emitted_at: float = 0.0
         self._completed: bool = False
 
     def format_bar(self, percent: float) -> str:
@@ -65,6 +74,18 @@ class LogProgressReporter:
         eta_seconds = int(round(remaining_media / progress.speed))
         return f"{eta_seconds}s"
 
+    def _maybe_emit_update(self, percent: float, now: float, *, is_end: bool) -> None:
+        if self._on_update is None:
+            return
+        if not is_end and self._last_emitted_percent >= 0:
+            percent_delta = percent - self._last_emitted_percent
+            time_delta = now - self._last_emitted_at
+            if percent_delta < self._min_update_step and time_delta < self._min_update_interval:
+                return
+        self._last_emitted_percent = percent
+        self._last_emitted_at = now
+        self._on_update(percent, self._label)
+
     def on_progress(self, progress: FFmpegProgress) -> None:
         """Reçoit un événement FFmpeg et journalise si le pas ou l'intervalle est atteint."""
         is_end = progress.progress_state == "end"
@@ -73,6 +94,7 @@ class LogProgressReporter:
 
         now = time.monotonic()
         percent = self._compute_percent(progress)
+        self._maybe_emit_update(percent, now, is_end=is_end)
 
         if not is_end:
             if self._last_logged_percent >= 0:

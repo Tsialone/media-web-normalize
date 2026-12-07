@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
 from pathlib import Path
 import shutil
@@ -45,6 +46,21 @@ class NormalizationPipeline:
             lines.append(f"file '{escaped}'")
         concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    @staticmethod
+    def _scale_progress(
+        base: float,
+        span: float,
+        callback: Callable[[float, str], None] | None,
+    ) -> Callable[[float, str], None] | None:
+        if callback is None:
+            return None
+
+        def _wrapped(percent: float, label: str) -> None:
+            scaled = base + (max(0.0, min(100.0, percent)) / 100.0) * span
+            callback(scaled, label)
+
+        return _wrapped
+
     def normalize(
         self,
         input_path: Path,
@@ -53,6 +69,7 @@ class NormalizationPipeline:
         job_id: str | None = None,
         cleanup: bool = True,
         split: bool = False,
+        on_progress: Callable[[float, str], None] | None = None,
     ) -> NormalizationResult:
         """Normalise une vidéo en flux direct (défaut) ou en mode segmenté (--parts / --split)."""
         started_at = time.monotonic()
@@ -75,9 +92,16 @@ class NormalizationPipeline:
             cleanup,
         )
 
+        if on_progress is not None:
+            on_progress(5.0, "Analyse et contrôle santé")
+
         # Option A : sans --parts ni --split, aucun découpage intermédiaire (1x disque)
         if not use_split:
-            return source.normalize(output_path=target_output, apply_faststart=True)
+            return source.normalize(
+                output_path=target_output,
+                apply_faststart=True,
+                on_progress=on_progress,
+            )
 
         workspace = Workspace.for_video(self._config, input_path, job_id=job_id)
         try:
@@ -86,6 +110,7 @@ class NormalizationPipeline:
                 result = segments[0].normalize(
                     output_path=target_output,
                     apply_faststart=True,
+                    on_progress=on_progress,
                 )
                 if segments[0].is_temporary and cleanup:
                     segments[0].path.unlink(missing_ok=True)
@@ -97,6 +122,7 @@ class NormalizationPipeline:
             resolved_encoder: str | None = None
             total_segments = len(segments)
             total_duration = sum(seg.duration_seconds for seg in segments)
+            segment_span = 80.0 / total_segments
 
             for idx, segment in enumerate(segments):
                 seg_health = segment.check_health()
@@ -117,6 +143,11 @@ class NormalizationPipeline:
                     progress_label=f"Segment {idx + 1}/{total_segments}",
                     video_encoder=resolved_encoder,
                     apply_faststart=False,
+                    on_progress=self._scale_progress(
+                        10.0 + idx * segment_span,
+                        segment_span,
+                        on_progress,
+                    ),
                 )
                 if segment.is_temporary and cleanup:
                     segment.path.unlink(missing_ok=True)
@@ -141,6 +172,7 @@ class NormalizationPipeline:
                 concat_reporter = LogProgressReporter(
                     total_duration_seconds=total_duration,
                     label="Assemblage MP4",
+                    on_update=self._scale_progress(90.0, 8.0, on_progress),
                 )
                 run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
                 if callable(run_with_progress):
@@ -164,6 +196,8 @@ class NormalizationPipeline:
                 if temp_final.exists():
                     temp_final.unlink(missing_ok=True)
 
+            if on_progress is not None:
+                on_progress(98.0, "Validation MP4 finale")
             output_video = BaseVideo(path=target_output, config=self._config, runner=self._runner)
             output_health = output_video.check_health()
             if not output_health.is_healthy:

@@ -40,14 +40,14 @@
 
 ## 3-2. Worker séquentiel (1 job à la fois) avec suivi de progression temps réel
 
-- [ ] **Implémenter `TranscodeWorker` (`worker/transcode_worker.py`)**
-  - [ ] Thread dédié unique (concurrence = **1 job à la fois**) consommant `SQLiteJobStore`.
-  - [ ] Callback de progression vers `SQLiteJobStore.update_progress(...)` pendant `NormalizationPipeline` (throttlé, ex. >= 2% ou >= 1.5s).
-  - [ ] Suppression immédiate du fichier uploadé brut (`api_inputs/<job_id>/`) dès la fin du traitement (succès ou échec).
-  - [ ] Arrêt propre (`stop()`) au shutdown de FastAPI.
-- [ ] **Tests unitaires & d'intégration `TranscodeWorker`**
-  - [ ] Traitement séquentiel de 2 jobs en file, progression et passage à `COMPLETED`.
-  - [ ] Gestion d'un job corrompu (`REJECTED` / `FAILED`) sans bloquer le job suivant.
+- [x] **Implémenter `TranscodeWorker` (`worker/transcode_worker.py`)**
+  - [x] Thread dédié unique (concurrence = **1 job à la fois**) consommant `SQLAlchemyJobRepository`.
+  - [x] Callback de progression vers `SQLAlchemyJobRepository.update_progress(...)` pendant `NormalizationPipeline` (throttlé, >= 2% ou >= 1.5s).
+  - [x] Suppression immédiate du fichier uploadé brut (`api_inputs/<job_id>/`) dès la fin du traitement (succès ou échec) + purge TTL périodique `purge_expired_jobs()`.
+  - [x] Arrêt propre (`stop()`) au shutdown de FastAPI.
+- [x] **Tests unitaires & d'intégration `TranscodeWorker`**
+  - [x] Traitement séquentiel de 2 jobs en file, progression et passage à `COMPLETED`.
+  - [x] Gestion d'un job corrompu/en erreur (`REJECTED` / `FAILED`) sans bloquer le job suivant, reprise sur redémarrage et purge TTL.
 
 ---
 

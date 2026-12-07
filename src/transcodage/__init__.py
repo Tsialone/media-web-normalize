@@ -62,6 +62,7 @@ from transcodage.pipeline import (
     NormalizationPipeline,
     SegmentInspection,
 )
+from transcodage.worker import TranscodeWorker
 
 __all__ = [
     "AudioStreamInfo",
@@ -114,6 +115,7 @@ __all__ = [
     "TokenService",
     "TranscodeError",
     "TranscodeJob",
+    "TranscodeWorker",
     "User",
     "VideoSegment",
     "VideoStreamInfo",

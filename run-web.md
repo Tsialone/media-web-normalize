@@ -1,8 +1,8 @@
 # Guide Backend Web & API (`run-web.md`)
 
-> **État actuel (Sprint 3-1 terminé)** :
-> - **Disponible** : socle persistant backend (`LocalStorageBackend`, utilisateurs `User` + hachage `scrypt` + JWT HS256, ORM SQLAlchemy, migrations **Alembic**, dépôts `SQLAlchemyUserRepository` et `SQLAlchemyJobRepository`).
-> - **À venir** : `TranscodeWorker` 1-job (3-2), API REST FastAPI (3-3) et commandes `main.py serve` / `migrate` + Docker (3-4).
+> **État actuel (Sprints 3-1 & 3-2 terminés)** :
+> - **Disponible** : socle persistant backend (`LocalStorageBackend`, utilisateurs `User` + hachage `scrypt` + JWT HS256, ORM SQLAlchemy, migrations **Alembic**, dépôts `SQLAlchemyUserRepository` / `SQLAlchemyJobRepository`) et `TranscodeWorker` séquentiel (1 job à la fois, progression temps réel, purge des entrées et TTL).
+> - **À venir** : API REST FastAPI (3-3) et commandes `main.py serve` / `migrate` + Docker (3-4).
 
 ---
 
@@ -18,7 +18,7 @@ Sur cette machine, les dépendances backend (`sqlalchemy`, `alembic`, `fastapi`,
 
 ---
 
-## 2. Lancer les tests Sprint 3-1
+## 2. Lancer les tests Sprint 3-1 & 3-2
 
 ### Tests ciblés Sprint 3-1 (stockage, auth JWT, Alembic, dépôts SQLAlchemy)
 
@@ -26,7 +26,13 @@ Sur cette machine, les dépendances backend (`sqlalchemy`, `alembic`, `fastapi`,
 .\.venv\Scripts\python.exe -m unittest tests.test_sprint3_storage_db -v
 ```
 
-### Suite complète (Sprints 1, 2 et 3-1)
+### Tests ciblés Sprint 3-2 (`TranscodeWorker` séquentiel + intégration FFmpeg)
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_worker -v
+```
+
+### Suite complète (Sprints 1, 2, 3-1 et 3-2)
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
