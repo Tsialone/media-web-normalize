@@ -34,11 +34,17 @@ from transcodage.domain import (
 from transcodage.infrastructure import (
     CommandResult,
     CommandRunner,
+    FFmpegCommandBuilder,
     LoggingConfigurator,
     SubprocessMediaRunner,
     Workspace,
 )
-from transcodage.pipeline import InspectionPipeline, InspectionResult
+from transcodage.pipeline import (
+    InspectionPipeline,
+    InspectionResult,
+    NormalizationPipeline,
+    SegmentInspection,
+)
 
 __all__ = [
     "AudioStreamInfo",
@@ -51,6 +57,7 @@ __all__ = [
     "CompatibilityMatrixReport",
     "ContainerInfo",
     "CorruptedMediaError",
+    "FFmpegCommandBuilder",
     "HealthReport",
     "InspectionPipeline",
     "InspectionResult",
@@ -59,14 +66,17 @@ __all__ = [
     "MediaProfile",
     "MediaSplitError",
     "NormalizationAction",
+    "NormalizationPipeline",
     "NormalizationPlan",
     "NormalizationPlanner",
+    "NormalizationResult",
     "PartSelection",
     "PipelineConfig",
     "RequirementCheck",
     "RequirementSeverity",
     "RequirementStatus",
     "ResourceLimitError",
+    "SegmentInspection",
     "SourceVideo",
     "SubprocessMediaRunner",
     "SubtitleCategory",

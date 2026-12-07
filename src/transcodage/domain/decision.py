@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 import logging
+from pathlib import Path
 
 from transcodage.config.settings import WebCompatibilityCriteria
 from transcodage.domain.compatibility import (
@@ -113,6 +114,28 @@ class NormalizationPlan:
             NormalizationAction.COPY_AS_IS,
             NormalizationAction.REJECT,
         }
+
+
+@dataclass(frozen=True)
+class NormalizationResult:
+    """Résultat complet d'un traitement de normalisation vers MP4 Web."""
+
+    source_path: Path
+    output_path: Path
+    action: NormalizationAction
+    plan: NormalizationPlan
+    input_size_bytes: int
+    output_size_bytes: int
+    output_health: HealthReport
+    output_compatibility: CompatibilityMatrixReport
+    elapsed_seconds: float
+
+    @property
+    def compression_ratio_percent(self) -> float:
+        """Pourcentage de réduction de taille (positif = fichier plus léger)."""
+        if self.input_size_bytes <= 0:
+            return 0.0
+        return round((1.0 - (self.output_size_bytes / self.input_size_bytes)) * 100.0, 1)
 
 
 class NormalizationPlanner:

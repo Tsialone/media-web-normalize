@@ -4,17 +4,26 @@ import json
 import logging
 import math
 from pathlib import Path
+import shutil
+import time
 from typing import TYPE_CHECKING, Any
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain._profile_parser import MediaProfileParser
 from transcodage.domain.compatibility import CompatibilityMatrixReport, WebCompatibilityEvaluator
-from transcodage.domain.decision import NormalizationPlan, NormalizationPlanner
+from transcodage.domain.decision import (
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
+)
 from transcodage.domain.exceptions import (
     CommandTimeoutError,
+    CorruptedMediaError,
     InvalidMediaError,
     MediaSplitError,
     ResourceLimitError,
+    TranscodeError,
 )
 from transcodage.domain.models import HealthReport, MediaProfile, PartSelection
 
@@ -482,6 +491,128 @@ class BaseVideo:
             profile=resolved_profile,
             matrix=resolved_matrix,
         )
+
+    def _validate_normalized_output(
+        self,
+        output_path: Path,
+    ) -> tuple[HealthReport, CompatibilityMatrixReport]:
+        """Vérifie après traitement que le MP4 généré est sain et conforme Web."""
+        if not output_path.is_file() or output_path.stat().st_size <= 0:
+            raise TranscodeError(f"Normalized output file is missing or empty: {output_path}")
+
+        output_video = BaseVideo(path=output_path, config=self._config, runner=self._runner)
+        output_health = output_video.check_health()
+        if not output_health.is_healthy:
+            raise CorruptedMediaError(
+                f"Normalized output failed health check: {list(output_health.errors)}"
+            )
+
+        output_matrix = output_video.evaluate_compatibility()
+        if not output_matrix.required_passed:
+            failed_keys = [c.key for c in output_matrix.failed_checks]
+            raise TranscodeError(
+                f"Normalized output did not satisfy required web criteria: {failed_keys}"
+            )
+        return output_health, output_matrix
+
+    def normalize(
+        self,
+        output_path: Path,
+        plan: NormalizationPlan | None = None,
+        profile: MediaProfile | None = None,
+    ) -> NormalizationResult:
+        """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
+        from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
+
+        started_at = time.monotonic()
+        input_size = self.size_bytes
+        target_path = Path(output_path)
+
+        resolved_profile = profile
+        resolved_plan = plan
+        if resolved_plan is None:
+            health = self.check_health()
+            if health.is_healthy and resolved_profile is None:
+                resolved_profile = self.extract_profile()
+            resolved_plan = self.plan_normalization(health=health, profile=resolved_profile)
+
+        if resolved_plan.action == NormalizationAction.REJECT:
+            raise CorruptedMediaError(
+                f"Cannot normalize rejected video '{self._path}': {list(resolved_plan.reasons)}"
+            )
+
+        if resolved_plan.requires_processing and resolved_profile is None:
+            resolved_profile = self.extract_profile()
+
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_output = target_path.with_name(f".{target_path.stem}.tmp_{int(time.time() * 1000)}.mp4")
+
+        logger.info(
+            "Starting normalization for '%s' -> '%s' (action=%s)",
+            self._path,
+            target_path,
+            resolved_plan.action.value,
+        )
+
+        try:
+            if resolved_plan.action == NormalizationAction.COPY_AS_IS:
+                if target_path.resolve() != self._path.resolve():
+                    shutil.copy2(self._path, temp_output)
+                    shutil.move(str(temp_output), str(target_path))
+            else:
+                assert resolved_profile is not None
+                ffmpeg_args = FFmpegCommandBuilder(self._config).build_args(
+                    input_path=self._path,
+                    output_path=temp_output,
+                    profile=resolved_profile,
+                    plan=resolved_plan,
+                )
+                logger.debug("Running FFmpeg normalization args: %s", ffmpeg_args)
+                result = self._runner.run_ffmpeg(
+                    ffmpeg_args,
+                    timeout_seconds=self._config.transcode_timeout_seconds,
+                )
+                if result.returncode != 0:
+                    details = result.stderr.strip() or f"exit code {result.returncode}"
+                    raise TranscodeError(
+                        f"FFmpeg normalization failed for '{self._path}': {details}"
+                    )
+                if not temp_output.is_file() or temp_output.stat().st_size <= 0:
+                    raise TranscodeError(
+                        f"FFmpeg produced missing or empty output for '{self._path}'"
+                    )
+                shutil.move(str(temp_output), str(target_path))
+        finally:
+            if temp_output.exists():
+                temp_output.unlink(missing_ok=True)
+
+        output_health, output_matrix = self._validate_normalized_output(target_path)
+        output_size = target_path.stat().st_size
+        elapsed = time.monotonic() - started_at
+
+        norm_result = NormalizationResult(
+            source_path=self._path,
+            output_path=target_path,
+            action=resolved_plan.action,
+            plan=resolved_plan,
+            input_size_bytes=input_size,
+            output_size_bytes=output_size,
+            output_health=output_health,
+            output_compatibility=output_matrix,
+            elapsed_seconds=elapsed,
+        )
+        logger.info(
+            "Normalization finished for '%s' in %.2fs: action=%s size=%d->%d bytes (gain=%.1f%%) "
+            "web_score=%.1f%%",
+            self._path,
+            elapsed,
+            norm_result.action.value,
+            input_size,
+            output_size,
+            norm_result.compression_ratio_percent,
+            output_matrix.score_percent,
+        )
+        return norm_result
 
 
 class VideoSegment(BaseVideo):

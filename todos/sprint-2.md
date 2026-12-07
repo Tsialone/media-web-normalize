@@ -50,19 +50,19 @@
 
 ## 2-3. Traitement FFmpeg sous ressources limitées (`Transcoder` / `BaseVideo.normalize`)
 
-- [ ] **Constructeur de commande FFmpeg (`FFmpegCommandBuilder`)**
-  - [ ] Traduire `NormalizationPlan` en arguments FFmpeg déterministes et sûrs :
+- [x] **Constructeur de commande FFmpeg (`FFmpegCommandBuilder`)**
+  - [x] Traduire `NormalizationPlan` en arguments FFmpeg déterministes et sûrs :
     - Limitation ressources (`-threads` borné, 1-pass `libx264`, preset `veryfast`, `CRF 23`, `maxrate 4000k` / `bufsize 8000k`, audio `AAC 128k` stéréo).
     - **Ordre critique des filtres HDR** : downscale ≤ 1080p *avant* `zscale`/`tonemap` → `bt709` → `yuv420p` (`tv`).
     - Gestion `alpha` (compositing sur fond uni avant `yuv420p`), `rotation`, `setsar=1`, dimensions paires (`-2`), `fps` CFR ≤ 30.
     - `-movflags +faststart`, purge des métadonnées sensibles (`-map_metadata -1`) tout en préservant les tags `language` utiles.
-- [ ] **Exécution & Assemblage des segments**
-  - [ ] Traitement d'une vidéo entière ou segment par segment dans un `Workspace` isolé (avec concaténation `-f concat -c copy` + `faststart` final si multi-segments).
-  - [ ] Contrôle post-traitement : vérifier que la sortie existe, n'est pas vide, passe `check_health()` et atteint 100 % sur la matrice Web.
-  - [ ] Logs détaillés à chaque étape (décision, commande FFmpeg, durée, taille avant/après, gain de compression).
-- [ ] **Tests unitaires & d'intégration du traitement**
-  - [ ] Remux `+faststart` sans ré-encodage.
-  - [ ] Normalisation réelle sur vidéos synthétiques (4K/portrait/VFR/muette/5.1 → MP4 Web 100 % compatible).
+- [x] **Exécution & Assemblage des segments**
+  - [x] Traitement d'une vidéo entière ou segment par segment dans un `Workspace` isolé (avec concaténation `-f concat -c copy` + `faststart` final si multi-segments).
+  - [x] Contrôle post-traitement : vérifier que la sortie existe, n'est pas vide, passe `check_health()` et atteint 100 % sur la matrice Web.
+  - [x] Logs détaillés à chaque étape (décision, commande FFmpeg, durée, taille avant/après, gain de compression).
+- [x] **Tests unitaires & d'intégration du traitement**
+  - [x] Remux `+faststart` sans ré-encodage.
+  - [x] Normalisation réelle sur vidéos synthétiques (4K/portrait/VFR/muette/5.1 → MP4 Web 100 % compatible).
 
 ---
 

@@ -13,6 +13,7 @@ from transcodage.domain.decision import (
     NormalizationAction,
     NormalizationPlan,
     NormalizationPlanner,
+    NormalizationResult,
     VideoTransform,
 )
 from transcodage.domain.exceptions import (
@@ -51,6 +52,7 @@ __all__ = [
     "NormalizationAction",
     "NormalizationPlan",
     "NormalizationPlanner",
+    "NormalizationResult",
     "PartSelection",
     "RequirementCheck",
     "RequirementSeverity",
