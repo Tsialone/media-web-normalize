@@ -83,6 +83,7 @@ class PipelineConfig:
     default_segments_dir: Path = Path("storage/segments")
     default_output_dir: Path = Path("storage/outputs")
     default_api_inputs_dir: Path = Path("storage/api_inputs")
+    default_files_dir: Path = Path("storage/files")
     default_logs_dir: Path = Path("storage/logs")
     database_url: str = "sqlite:///storage/transcodage.db"
     jwt_secret_key: str = "dev-insecure-change-me-in-prod"
@@ -97,6 +98,7 @@ class PipelineConfig:
         "http://127.0.0.1:3000",
     )
     job_retention_hours: int = 24
+    file_retention_hours: int = 24
     log_level: str = "INFO"
     log_to_file: bool = True
     log_to_console: bool = True
@@ -163,6 +165,8 @@ class PipelineConfig:
             raise ValueError("Wildcard '*' cannot be used in cors_allowed_origins with credentials")
         if self.job_retention_hours <= 0:
             raise ValueError("job_retention_hours must be strictly positive")
+        if self.file_retention_hours <= 0:
+            raise ValueError("file_retention_hours must be strictly positive")
 
     @classmethod
     def from_env(cls, **overrides: object) -> PipelineConfig:
@@ -178,6 +182,7 @@ class PipelineConfig:
                 default_segments_dir=root / "segments",
                 default_output_dir=root / "outputs",
                 default_api_inputs_dir=root / "api_inputs",
+                default_files_dir=root / "files",
                 default_logs_dir=root / "logs",
             )
 
@@ -211,6 +216,7 @@ class PipelineConfig:
         path_env_map = {
             "TRANSCODAGE_OUTPUT_DIR": "default_output_dir",
             "TRANSCODAGE_API_INPUTS_DIR": "default_api_inputs_dir",
+            "TRANSCODAGE_FILES_DIR": "default_files_dir",
             "TRANSCODAGE_LOGS_DIR": "default_logs_dir",
         }
         for env_name, attr_name in path_env_map.items():
@@ -221,6 +227,7 @@ class PipelineConfig:
         int_env_map = {
             "TRANSCODAGE_JWT_EXPIRE_MINUTES": "jwt_expire_minutes",
             "TRANSCODAGE_JOB_RETENTION_HOURS": "job_retention_hours",
+            "TRANSCODAGE_FILE_RETENTION_HOURS": "file_retention_hours",
             "TRANSCODAGE_MAX_FILE_SIZE_MB": "max_file_size_mb",
             "TRANSCODAGE_FFMPEG_THREADS": "ffmpeg_threads",
         }

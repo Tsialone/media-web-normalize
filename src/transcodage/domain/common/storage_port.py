@@ -12,7 +12,11 @@ class StorageBackend(Protocol):
         ...
 
     def prepare_upload_target(self, job_id: str, filename: str) -> Path:
-        """Prépare le fichier cible d'un upload par morceaux ou stream brut."""
+        """Prépare le fichier cible d'un upload de job."""
+        ...
+
+    def prepare_file_upload_target(self, file_id: str, filename: str) -> Path:
+        """Prépare le fichier cible d'un upload dans le domaine `files`."""
         ...
 
     def append_upload_chunk(
@@ -37,6 +41,14 @@ class StorageBackend(Protocol):
         """Supprime le répertoire d'entrée temporaire d'un job."""
         ...
 
+    def delete_file_dir(self, file_id: str) -> None:
+        """Supprime le répertoire d'un fichier uploadé."""
+        ...
+
+    def delete_stored_file(self, file_id: str, storage_path: Path | None = None) -> None:
+        """Supprime le fichier stocké (upload ou sortie) sans toucher aux autres ressources."""
+        ...
+
     def delete_job_files(self, job_id: str, output_path: Path | None = None) -> None:
-        """Supprime l'entrée et le fichier de sortie associés à un job."""
+        """Supprime l'entrée temporaire et le fichier de sortie associés à un job."""
         ...

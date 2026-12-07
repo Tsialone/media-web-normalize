@@ -328,7 +328,7 @@ class TranscodeCLITests(unittest.TestCase):
             }
         finally:
             con.close()
-        self.assertEqual(tables, {"alembic_version", "jobs", "users"})
+        self.assertEqual(tables, {"alembic_version", "file_specifications", "files", "jobs", "users"})
 
         captured: list[tuple[PipelineConfig, str, int, bool]] = []
         serve_cli = TranscodeCLI(

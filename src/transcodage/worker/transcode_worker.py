@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import logging
 import threading
 import time
+from uuid import uuid4
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain.common import (
@@ -14,6 +15,7 @@ from transcodage.domain.common import (
     ResourceLimitError,
     StorageBackend,
 )
+from transcodage.domain.files import FileWriteStore, StoredFile
 from transcodage.domain.jobs import JobStatus, TranscodeJob, WorkerJobStore
 from transcodage.domain.media.models import PartSelection
 from transcodage.infrastructure.media.runner import CommandRunner, SubprocessMediaRunner
@@ -33,6 +35,7 @@ class TranscodeWorker:
         storage: StorageBackend,
         runner: CommandRunner | None = None,
         *,
+        file_store: FileWriteStore | None = None,
         poll_interval_seconds: float = 0.5,
         cleanup_interval_seconds: float = 300.0,
         pipeline_factory: Callable[[PipelineConfig, CommandRunner], NormalizationPipeline]
@@ -45,6 +48,7 @@ class TranscodeWorker:
 
         self._config = config
         self._job_store = job_store
+        self._file_store = file_store
         self._storage = storage
         self._runner = runner or SubprocessMediaRunner()
         self._poll_interval_seconds = float(poll_interval_seconds)
@@ -101,18 +105,43 @@ class TranscodeWorker:
         self._wake_event.set()
 
     def purge_expired_jobs(self, *, now: datetime | None = None) -> int:
-        """Supprime les fichiers et entrées SQLite des jobs ayant dépassé leur TTL."""
+        """Supprime les entrées SQLite des jobs expirés (et fichiers non gérés par `files`)."""
         expired_jobs = self._job_store.list_expired_jobs(now=now)
         purged = 0
         for job in expired_jobs:
             try:
-                self._storage.delete_job_files(job.job_id, output_path=job.output_path)
+                output_to_delete = job.output_path if job.output_file_id is None else None
+                if job.source_file_id is None or output_to_delete is not None:
+                    self._storage.delete_job_files(job.job_id, output_path=output_to_delete)
                 if self._job_store.delete_job(job.job_id):
                     purged += 1
             except Exception:
                 logger.exception("Failed to purge expired job_id=%s", job.job_id)
         if purged:
             logger.info("Purged %d expired transcoding job(s)", purged)
+        return purged
+
+    def purge_expired_files(self, *, now: datetime | None = None) -> int:
+        """Supprime les fichiers (`files`) dont le TTL a expiré, hors jobs actifs."""
+        if self._file_store is None:
+            return 0
+        has_active_fn = getattr(self._job_store, "has_active_jobs_for_file", None)
+        expired_files = self._file_store.list_expired_files(now=now)
+        purged = 0
+        for stored_file in expired_files:
+            if callable(has_active_fn) and has_active_fn(stored_file.file_id):
+                continue
+            try:
+                self._storage.delete_stored_file(
+                    stored_file.file_id,
+                    storage_path=stored_file.storage_path,
+                )
+                if self._file_store.delete_file(stored_file.file_id):
+                    purged += 1
+            except Exception:
+                logger.exception("Failed to purge expired file_id=%s", stored_file.file_id)
+        if purged:
+            logger.info("Purged %d expired stored file(s)", purged)
         return purged
 
     def process_once(self) -> bool:
@@ -144,9 +173,24 @@ class TranscodeWorker:
                 on_progress=progress_cb,
             )
 
+            output_file_id: str | None = None
+            if self._file_store is not None:
+                file_expires_at = utcnow() + timedelta(hours=self._config.file_retention_hours)
+                output_file = StoredFile.create_output(
+                    file_id=uuid4().hex,
+                    user_id=job.user_id,
+                    original_filename=job.source_filename,
+                    storage_path=result.output_path,
+                    size_bytes=result.output_size_bytes,
+                    source_file_id=job.source_file_id,
+                    expires_at=file_expires_at,
+                )
+                output_file_id = self._file_store.create(output_file).file_id
+
             self._job_store.mark_completed(
                 job.job_id,
                 output_path=result.output_path,
+                output_file_id=output_file_id,
                 action=result.action.value,
                 output_size_bytes=result.output_size_bytes,
                 web_score_percent=result.output_compatibility.score_percent,
@@ -176,8 +220,10 @@ class TranscodeWorker:
                 expires_at=expires_at,
             )
         finally:
-            # Purge immédiate du fichier brut uploadé dès la fin du traitement
-            self._storage.delete_input_dir(job.job_id)
+            # Conserve les fichiers sources du domaine `files` (gérés par TTL) ;
+            # supprime uniquement les entrées transitoires héritées sans `source_file_id`.
+            if job.source_file_id is None:
+                self._storage.delete_input_dir(job.job_id)
 
         return True
 
@@ -219,6 +265,7 @@ class TranscodeWorker:
             now = time.monotonic()
             if (now - last_cleanup_at) >= self._cleanup_interval_seconds or last_cleanup_at == 0.0:
                 self.purge_expired_jobs()
+                self.purge_expired_files()
                 last_cleanup_at = now
 
             try:

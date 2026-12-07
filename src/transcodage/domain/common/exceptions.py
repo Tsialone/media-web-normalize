@@ -43,3 +43,11 @@ class JobNotFoundError(TranscodeError):
 
 class JobStateConflictError(TranscodeError):
     """Levée lorsqu'une opération est incompatible avec l'état courant du job."""
+
+
+class StoredFileNotFoundError(TranscodeError):
+    """Levée lorsqu'un fichier enregistré est introuvable."""
+
+
+class FileStateConflictError(TranscodeError):
+    """Levée lorsqu'une opération est incompatible avec l'état ou l'usage du fichier."""

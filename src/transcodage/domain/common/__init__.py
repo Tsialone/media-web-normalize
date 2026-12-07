@@ -6,11 +6,13 @@ from transcodage.domain.common.exceptions import (
     CommandTimeoutError,
     CorruptedMediaError,
     DuplicateUserError,
+    FileStateConflictError,
     InvalidMediaError,
     JobNotFoundError,
     JobStateConflictError,
     MediaSplitError,
     ResourceLimitError,
+    StoredFileNotFoundError,
     TranscodeError,
 )
 from transcodage.domain.common.storage_port import StorageBackend
@@ -21,11 +23,13 @@ __all__ = [
     "CommandTimeoutError",
     "CorruptedMediaError",
     "DuplicateUserError",
+    "FileStateConflictError",
     "InvalidMediaError",
     "JobNotFoundError",
     "JobStateConflictError",
     "MediaSplitError",
     "ResourceLimitError",
     "StorageBackend",
+    "StoredFileNotFoundError",
     "TranscodeError",
 ]

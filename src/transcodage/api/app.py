@@ -8,8 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from transcodage.api.auth import AuthController
 from transcodage.api.common import WorkerFactory, build_container, register_exception_handlers
-from transcodage.api.jobs import JobsController
-from transcodage.api.media import MediaInspectionsController
+from transcodage.api.files import FilesController
 from transcodage.api.system import SystemController
 from transcodage.config.settings import PipelineConfig
 from transcodage.infrastructure.media import CommandRunner
@@ -59,8 +58,7 @@ def create_app(
     for controller in (
         SystemController(),
         AuthController(),
-        JobsController(),
-        MediaInspectionsController(),
+        FilesController(),
     ):
         app.include_router(controller.router)
 

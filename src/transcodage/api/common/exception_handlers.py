@@ -7,10 +7,12 @@ from transcodage.domain.common import (
     AuthenticationError,
     AuthorizationError,
     DuplicateUserError,
+    FileStateConflictError,
     InvalidMediaError,
     JobNotFoundError,
     JobStateConflictError,
     ResourceLimitError,
+    StoredFileNotFoundError,
     TranscodeError,
 )
 
@@ -18,8 +20,10 @@ _DOMAIN_STATUS_MAP: tuple[tuple[type[TranscodeError], int], ...] = (
     (AuthenticationError, status.HTTP_401_UNAUTHORIZED),
     (AuthorizationError, status.HTTP_403_FORBIDDEN),
     (JobNotFoundError, status.HTTP_404_NOT_FOUND),
+    (StoredFileNotFoundError, status.HTTP_404_NOT_FOUND),
     (DuplicateUserError, status.HTTP_409_CONFLICT),
     (JobStateConflictError, status.HTTP_409_CONFLICT),
+    (FileStateConflictError, status.HTTP_409_CONFLICT),
     (ResourceLimitError, status.HTTP_413_CONTENT_TOO_LARGE),
     (InvalidMediaError, status.HTTP_400_BAD_REQUEST),
 )

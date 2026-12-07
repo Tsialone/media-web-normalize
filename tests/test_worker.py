@@ -11,7 +11,8 @@ import unittest
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain.common import CorruptedMediaError
-from transcodage.domain.jobs import JobStatus, TranscodeJob
+from transcodage.domain.files import FileRole, FileStatus, FileType, StoredFile
+from transcodage.domain.jobs import JobParameters, JobStatus, TranscodeJob
 from transcodage.domain.media import (
     AudioTransform,
     CompatibilityMatrixReport,
@@ -25,6 +26,7 @@ from transcodage.domain.users import User
 from transcodage.infrastructure.media import SubprocessMediaRunner
 from transcodage.infrastructure.persistence import (
     DatabaseManager,
+    SQLAlchemyFileRepository,
     SQLAlchemyJobRepository,
     SQLAlchemyUserRepository,
 )
@@ -330,6 +332,96 @@ class TranscodeWorkerUnitTests(unittest.TestCase):
         self.assertIsNone(jobs.get("job-exp"))
         self.assertTrue(out_fresh.is_file())
         self.assertIsNotNone(jobs.get("job-fresh"))
+
+    def test_worker_preserves_source_file_creates_output_file_and_purges_expired_files(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        config = PipelineConfig(
+            default_api_inputs_dir=root / "api_inputs",
+            default_files_dir=root / "files",
+            default_output_dir=root / "outputs",
+            default_segments_dir=root / "segments",
+            file_retention_hours=12,
+        )
+        db = DatabaseManager(f"sqlite:///{(root / 'worker_files.db').as_posix()}")
+        self.addCleanup(db.dispose)
+        db.run_migrations()
+
+        user = User(
+            user_id="usr-1",
+            email="u@example.com",
+            username="user1",
+            password_hash="scrypt$00$00",
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+        )
+        SQLAlchemyUserRepository(db).create_user(user)
+        files = SQLAlchemyFileRepository(db)
+        jobs = SQLAlchemyJobRepository(db)
+        storage = LocalStorageBackend(config)
+
+        src_path = storage.prepare_file_upload_target("src-1", "movie.mkv")
+        src_path.write_bytes(b"source-mkv-data")
+        source_file = files.create(
+            StoredFile(
+                file_id="src-1",
+                user_id="usr-1",
+                original_filename="movie.mkv",
+                file_type=FileType.VIDEO,
+                role=FileRole.UPLOAD,
+                mime_type="video/x-matroska",
+                storage_path=src_path,
+                size_bytes=len(b"source-mkv-data"),
+                status=FileStatus.READY,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=12),
+            )
+        )
+
+        jobs.enqueue(
+            TranscodeJob.create_pending(
+                job_id="job-from-file",
+                user=user,
+                source_filename=source_file.original_filename,
+                input_path=source_file.storage_path,
+                input_size_bytes=source_file.size_bytes,
+                parameters=JobParameters(),
+                source_file_id=source_file.file_id,
+            )
+        )
+
+        state = {"lock": threading.Lock(), "active": 0, "max_active": 0, "seen_configs": []}
+        worker = TranscodeWorker(
+            config=config,
+            job_store=jobs,
+            file_store=files,
+            storage=storage,
+            pipeline_factory=lambda cfg, runner: _ControlledFakePipeline(cfg, runner, state),
+        )
+        self.assertTrue(worker.process_once())
+
+        # Source file doit rester intact pour réutilisation ultérieure
+        self.assertTrue(src_path.is_file())
+        self.assertIsNotNone(files.get("src-1"))
+
+        done_job = jobs.get("job-from-file")
+        assert done_job is not None
+        self.assertEqual(done_job.status, JobStatus.COMPLETED)
+        self.assertIsNotNone(done_job.output_file_id)
+        assert done_job.output_file_id is not None
+
+        output_file = files.get(done_job.output_file_id)
+        assert output_file is not None
+        self.assertEqual(output_file.role, FileRole.OUTPUT)
+        self.assertEqual(output_file.source_file_id, "src-1")
+        self.assertTrue(output_file.storage_path.is_file())
+
+        # Purge TTL : rien expiré maintenant, tout purgé à +24h
+        self.assertEqual(worker.purge_expired_files(now=datetime.now(timezone.utc)), 0)
+        purged = worker.purge_expired_files(now=datetime.now(timezone.utc) + timedelta(hours=24))
+        self.assertEqual(purged, 2)
+        self.assertFalse(src_path.exists())
+        self.assertFalse(output_file.storage_path.exists())
 
 
 class TranscodeWorkerIntegrationTests(unittest.TestCase):

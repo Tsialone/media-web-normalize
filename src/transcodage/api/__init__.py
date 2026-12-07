@@ -10,19 +10,15 @@ from transcodage.api.auth import (
     UserResponse,
 )
 from transcodage.api.common import AppContainer, WorkerFactory, build_container
-from transcodage.api.jobs import (
-    ChunkedUploadInitRequest,
-    ChunkUploadResponse,
-    JobCreateResponse,
-    JobListResponse,
-    JobsController,
-    JobStatusResponse,
-)
-from transcodage.api.media import (
+from transcodage.api.files import (
     CompatibilityMatrixResponse,
+    FileChunkUploadResponse,
+    FileListResponse,
+    FileResponse,
+    FilesController,
+    FileSpecificationsResponse,
+    FileUploadInitRequest,
     HealthReportResponse,
-    MediaInspectionResponse,
-    MediaInspectionsController,
     MediaProfileResponse,
     NormalizationPlanResponse,
 )
@@ -31,19 +27,17 @@ from transcodage.api.system import HealthCheckResponse, SystemController
 __all__ = [
     "AppContainer",
     "AuthController",
-    "ChunkUploadResponse",
-    "ChunkedUploadInitRequest",
     "CompatibilityMatrixResponse",
+    "FileChunkUploadResponse",
+    "FileListResponse",
+    "FileResponse",
+    "FileSpecificationsResponse",
+    "FileUploadInitRequest",
+    "FilesController",
     "HealthCheckResponse",
     "HealthReportResponse",
-    "JobCreateResponse",
-    "JobListResponse",
-    "JobStatusResponse",
-    "JobsController",
     "LoginRequest",
     "LogoutResponse",
-    "MediaInspectionResponse",
-    "MediaInspectionsController",
     "MediaProfileResponse",
     "NormalizationPlanResponse",
     "RegisterRequest",

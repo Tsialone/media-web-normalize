@@ -1,10 +1,10 @@
 # Guide de Test API — Bruno / Postman (`run-api.md`)
 
-Ce guide décrit comment tester l'ensemble de l'API FastAPI (**Auth JWT / Cookie `HttpOnly` → Upload → Suivi temps réel → Download / Range → Suppression**) directement avec **Bruno** *(ex. collection `transcodage_collection/`)* ou **Postman**.
+Ce guide décrit comment tester l'API FastAPI (**System → Auth JWT / Cookie `HttpOnly` → Upload fichier asynchrone `/files` → Download `Range` / Suppression**) directement avec **Bruno** *(collection `transcodage_collection/`)* ou **Postman**.
 
 ---
 
-## 1. Démarrer l'API + le Worker
+## 1. Démarrer l'API
 
 Une fois votre environnement virtuel Python activé :
 
@@ -16,19 +16,17 @@ python main.py serve --host 127.0.0.1 --port 8000
 - Schéma OpenAPI (pour import direct) : `http://127.0.0.1:8000/openapi.json`
 - Documentation Swagger : `http://127.0.0.1:8000/docs`
 
-> **Astuce Bruno / Postman** : vous pouvez importer **`http://127.0.0.1:8000/openapi.json`** (*Import Collection → URL*) pour générer toutes les routes automatiquement.
+> **Astuce Bruno / Postman** : importez **`http://127.0.0.1:8000/openapi.json`** (*Import Collection → URL*) pour générer automatiquement les routes actives.
 
 ---
 
 ## 2. Variables d'environnement conseillées (Bruno / Postman)
 
-Créez un environnement local (ex. `local`) avec ces variables :
-
 | Variable | Valeur initiale |
 | :--- | :--- |
 | `baseUrl` | `http://127.0.0.1:8000` |
 | `token` | *(laisser vide)* |
-| `jobId` | *(laisser vide)* |
+| `fileId` | *(laisser vide)* |
 
 ---
 
@@ -50,7 +48,7 @@ Créez un environnement local (ex. `local`) avec ces variables :
   "password": "mon-password-123"
 }
 ```
-- **Réponse attendue** : `201 Created` avec `user_id`, `email`, `username`.
+- **Réponse attendue** : `201 Created`.
 
 ---
 
@@ -63,97 +61,49 @@ Créez un environnement local (ex. `local`) avec ces variables :
   "password": "mon-password-123"
 }
 ```
-- **Réponse attendue (`200 OK`)** : retourne `access_token` **et** pose le cookie `HttpOnly` `transcodage_access_token`.
-
-Deux façons d'utiliser l'authentification dans Bruno / Postman :
-- **Mode Cookie `HttpOnly` (identique au futur React — recommandé)** : ne rien configurer du tout ! Bruno et Postman stockent et renvoient automatiquement le cookie `transcodage_access_token` sur toutes les requêtes suivantes.
-- **Mode Bearer JWT (optionnel)** : copiez `access_token` dans la variable `{{token}}` et configurez l'onglet **Auth → Bearer Token = `{{token}}`** *(si `Cookie` est désactivé)*.
-  - Script post-réponse Bruno *(onglet Script → Post Response)* :
-    ```js
-    if (res.status === 200 && res.body?.access_token) {
-      bru.setEnvVar("token", res.body.access_token);
-    }
-    ```
-  - Script post-réponse Postman *(onglet Scripts → Post-response)* :
-    ```js
-    if (pm.response.code === 200) {
-      pm.environment.set("token", pm.response.json().access_token);
-    }
-    ```
+- **Réponse attendue (`200 OK`)** : retourne `access_token` et pose le cookie `HttpOnly` `transcodage_access_token`.
+- **Vérifier le profil connecté** : `GET {{baseUrl}}/auth/me` → `200 OK`.
 
 ---
 
-### 4) Vérifier le profil connecté
-- **Requête** : `GET {{baseUrl}}/auth/me`
-- **Réponse attendue** : `200 OK` avec le profil d'Alice.
+### 4) Uploader un fichier en streaming asynchrone (`/files`)
 
----
+L'upload crée une entrée persistée dans **`files`** (`type`: `video`, `audio`, `subtitle`, `image`, `other`) avec un TTL configurable (`TRANSCODAGE_FILE_RETENTION_HOURS`, 24h par défaut) :
 
-### 5) Uploader une vidéo (`uploads` → `chunks` → `commit`)
-L'upload se fait en 3 étapes non bloquantes (zéro `multipart`, zéro fichier temporaire) :
-
-1. **Initialiser le job (< 5 ms)** : `POST {{baseUrl}}/jobs/transcodes`
+1. **Initialiser le fichier (< 5 ms)** : `POST {{baseUrl}}/files`
    - **Body → JSON** :
    ```json
    {
-     "filename": "mon_film.mkv",
-     "lang": "fra",
-     "device": "cpu",
-     "preset": "veryfast",
-     "crf": 23,
-     "minutes": 5,
-     "parts": "1:2"
+     "filename": "mon_film.mkv"
    }
    ```
-   - Réponse **`201 Created`** (`status: "uploading"`, `job_id` → `{{jobId}}`).
-   - **Script post-réponse pratique (Bruno)** :
+   *(optionnel : `"type": "video"`, `"mime_type": "video/x-matroska"`)*
+   - Réponse **`201 Created`** (`status: "uploading"`, `file_id` → `{{fileId}}`).
+   - Script post-réponse pratique (Bruno) :
      ```js
-     if (res.status === 201 && res.body?.job_id) {
-       bru.setEnvVar("jobId", res.body.job_id);
+     if (res.status === 201 && res.body?.file_id) {
+       bru.setEnvVar("fileId", res.body.file_id);
      }
      ```
-2. **Envoyer le binaire en streaming direct** : `PUT {{baseUrl}}/jobs/transcodes/{{jobId}}/chunks` *(optionnel : `?offset=0` pour reprise/ordre strict)*
-   - **Body → Binary (`File` dans Bruno/Postman)** : sélectionnez le fichier `.mkv`/`.mp4` (ou envoyez des morceaux de 5–10 Mo depuis React).
+2. **Envoyer le binaire en streaming direct** : `PUT {{baseUrl}}/files/{{fileId}}/chunks` *(optionnel : `?offset=0`)*
+   - **Body → Binary (`File` dans Bruno/Postman)** : sélectionnez le fichier local (ou morceaux depuis React).
    - Réponse **`200 OK`** (`received_bytes`).
-3. **Lancer le transcodage** : `POST {{baseUrl}}/jobs/transcodes/{{jobId}}/commit` *(body vide)*
-   - Réponse **`202 Accepted`** (`status: "pending"`, réveille immédiatement le worker).
+3. **Finaliser le fichier** : `POST {{baseUrl}}/files/{{fileId}}/commit` *(body vide)*
+   - Réponse **`200 OK`** (`status: "ready"`, `expires_at`, `download_url`).
 
 ---
 
-### 6) Suivre la progression en temps réel
-- **Requête** : `GET {{baseUrl}}/jobs/transcodes/{{jobId}}`
-- Relancez la requête quelques fois : `progress_percent` et `progress_label` évoluent jusqu'à `status: "completed"` (`web_score_percent: 100.0`, `download_url: "/jobs/transcodes/.../download"`).
-- **Lister tous vos jobs de transcodage** : `GET {{baseUrl}}/jobs/transcodes`
+### 5) Consulter, télécharger (`Range 206`), supprimer & se déconnecter
 
----
-
-### 7) Télécharger ou tester le streaming `Range`
-- **Téléchargement complet** : `GET {{baseUrl}}/jobs/transcodes/{{jobId}}/download` → `200 OK` *(dans Bruno/Postman, utilisez l'option de sauvegarde fichier pour enregistrer le `.mp4`)*.
-- **Test streaming partiel HTTP Range** : ajoutez dans **Headers** :
-  - `Range`: `bytes=0-1023`
-  - **Réponse attendue** : `206 Partial Content` avec `Content-Range` et `Accept-Ranges: bytes`.
-
----
-
-### 8) Supprimer un job et se déconnecter
-- **Supprimer le job et le MP4** : `DELETE {{baseUrl}}/jobs/transcodes/{{jobId}}` → **`204 No Content`** *(renvoie `409 Conflict` si le job est `running`)*.
-- **Déconnexion (efface le cookie `HttpOnly`)** : `POST {{baseUrl}}/auth/logout` → **`200 OK`** (`{"logged_out": true}`).
-
----
-
-### 9) Analyser une vidéo (Santé, Profil, Matrice Web & Décision)
-
-Trois endpoints authentifiés permettent d'obtenir le diagnostic complet sans forcément lancer de transcodage :
-
-1. **Inspection complète sur un fichier (`POST {{baseUrl}}/media/inspections`)** :
-   - **Body → Multipart Form** : `file` *(File)*, `lang` *(Text optionnel, ex. `fra`)*, `full_health_check` *(`false` par défaut)*.
-   - **Réponse (`200 OK`)** : `health`, `profile`, `compatibility_matrix` *(score + toutes les cases `PASS`/`WARN`/`FAIL`)* et `normalization_plan` *(décision `copy_as_is` / `remux` / `transcode_*` / `reject`)*.
-2. **Contrôle santé uniquement (`POST {{baseUrl}}/media/inspections/health`)** :
-   - **Body → Multipart Form** : `file` *(File)*, `full_health_check` *(`false` par défaut)*.
-   - **Réponse (`200 OK`)** : `is_healthy`, `has_video_stream`, `decode_errors_count`, `errors`, `warnings`.
-3. **Inspecter un job déjà uploadé ou terminé (`POST {{baseUrl}}/media/inspections/jobs/{{jobId}}`)** *(sans ré-uploader le fichier !)* :
-   - Paramètres query optionnels : `?target=auto` (`auto` | `source` | `output`), `&lang=fra`, `&full_health_check=false`.
-   - Utile sur un gros film (2 Go) juste après `PUT .../chunks` *(avant `/commit`)* pour prévisualiser sa matrice Web et sa décision, ou après `completed` pour vérifier le score `100.0%` du MP4 final.
+- **Lister vos fichiers** : `GET {{baseUrl}}/files` *(filtres optionnels : `?type=video&role=upload&limit=50`)*
+- **Détails d'un fichier** : `GET {{baseUrl}}/files/{{fileId}}`
+- **Spécifications vidéo (Santé, Profil, Matrice Web & Décision — avec cache DB)** : `GET {{baseUrl}}/files/{{fileId}}/specifications`
+  - Query params optionnels : `?lang=fra`, `&full_health_check=false`, `&cache=true`
+  - **1er appel** : analyse le fichier via `ffprobe`/`ffmpeg`, stocke le résultat dans la table `file_specifications` et retourne `cached: false`.
+  - **Appels suivants (`cache=true` par défaut)** : lit directement la base sans recalculer (`cached: true`). Passez `?cache=false` (ou changez `lang`) pour forcer le recalcul et mettre à jour la base.
+- **Téléchargement / Streaming `Range`** : `GET {{baseUrl}}/files/{{fileId}}/download` *(ajoutez `Range: bytes=0-1023` pour tester `206 Partial Content`)*
+- **Supprimer un fichier** : `DELETE {{baseUrl}}/files/{{fileId}}` → **`204 No Content`**
+- **Déconnexion** : `POST {{baseUrl}}/auth/logout` → **`200 OK`**
 
 ---
 
@@ -161,10 +111,9 @@ Trois endpoints authentifiés permettent d'obtenir le diagnostic complet sans fo
 
 | Test dans Bruno / Postman | Résultat attendu |
 | :--- | :--- |
-| Appeler `GET {{baseUrl}}/jobs/transcodes` sans cookie ni token | `401 Unauthorized` |
-| Créer un 2e compte (`bob`), puis appeler `GET {{baseUrl}}/jobs/transcodes/{{jobId}}` d'Alice | `403 Forbidden` |
-| Appeler `GET {{baseUrl}}/jobs/transcodes/id-inexistant` | `404 Not Found` |
-| Envoyer `device = tpu` ou `parts = abc` sur `POST /jobs/transcodes` | `400 Bad Request` |
-| Appeler `POST /jobs/transcodes/{id}/commit` sans aucun chunk | `400 Bad Request` |
-| Envoyer une vidéo dépassant `TRANSCODAGE_MAX_FILE_SIZE_MB` sur `PUT .../chunks` | `413 Content Too Large` |
-| Uploader un fichier texte renommé en `fake.mp4` | `202` puis `GET /jobs/transcodes/{id}` passe à `status: "rejected"` avec `error_message` |
+| Appeler `GET {{baseUrl}}/files` sans cookie ni token | `401 Unauthorized` |
+| Créer un 2e compte (`bob`), puis accéder au `{{fileId}}` d'Alice | `403 Forbidden` |
+| Appeler `GET {{baseUrl}}/files/id-inexistant` | `404 Not Found` |
+| Appeler `POST /files/{{fileId}}/commit` sans aucun chunk | `400 Bad Request` |
+| Envoyer un chunk avec mauvais `?offset=` | `409 Conflict` |
+| Envoyer un chunk dépassant `TRANSCODAGE_MAX_FILE_SIZE_MB` | `413 Content Too Large` |

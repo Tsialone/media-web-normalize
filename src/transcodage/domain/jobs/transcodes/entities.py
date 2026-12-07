@@ -35,6 +35,8 @@ class TranscodeJob:
     input_path: Path
     output_path: Path | None
     status: JobStatus
+    source_file_id: str | None = None
+    output_file_id: str | None = None
     progress_percent: float = 0.0
     progress_label: str | None = None
     action: str | None = None
@@ -64,6 +66,7 @@ class TranscodeJob:
         parameters: JobParameters,
         status: JobStatus,
         progress_label: str,
+        source_file_id: str | None = None,
     ) -> TranscodeJob:
         user.ensure_active()
         return cls(
@@ -73,6 +76,7 @@ class TranscodeJob:
             input_path=input_path,
             output_path=None,
             status=status,
+            source_file_id=source_file_id,
             progress_percent=0.0,
             progress_label=progress_label,
             preferred_audio_lang=parameters.preferred_audio_lang,
@@ -94,6 +98,7 @@ class TranscodeJob:
         input_path: Path,
         input_size_bytes: int,
         parameters: JobParameters,
+        source_file_id: str | None = None,
     ) -> TranscodeJob:
         """Crée un nouveau job en attente à partir des invariants métier."""
         return cls._build_initial(
@@ -105,6 +110,7 @@ class TranscodeJob:
             parameters=parameters,
             status=JobStatus.PENDING,
             progress_label="En attente",
+            source_file_id=source_file_id,
         )
 
     @classmethod

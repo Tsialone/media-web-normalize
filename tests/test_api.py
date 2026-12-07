@@ -1,76 +1,40 @@
 from __future__ import annotations
 
-import io
 from pathlib import Path
 import shutil
 import tempfile
-import time
 import unittest
 
 from fastapi.testclient import TestClient
 
 from transcodage.api import create_app
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.media import (
-    AudioTransform,
-    CompatibilityMatrixReport,
-    HealthReport,
-    NormalizationAction,
-    NormalizationPlan,
-    NormalizationResult,
-    VideoTransform,
-)
 from transcodage.infrastructure.media import SubprocessMediaRunner
-from transcodage.worker.transcode_worker import TranscodeWorker
 
 
-class _FastFakePipeline:
-    """Pipeline simulé rapide pour valider la couche HTTP FastAPI."""
+class _CountingMediaRunner(SubprocessMediaRunner):
+    """Enveloppe SubprocessMediaRunner pour compter les invocations FFmpeg/FFprobe."""
 
-    def __init__(self, config: PipelineConfig, runner: object) -> None:
-        self.config = config
-        self.runner = runner
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
 
-    def normalize(
-        self,
-        input_path: Path,
-        output_path: Path | None = None,
-        parts=None,
-        job_id: str | None = None,
-        cleanup: bool = True,
-        split: bool = False,
-        on_progress=None,
-    ) -> NormalizationResult:
-        if on_progress is not None:
-            on_progress(50.0, "Normalisation HTTP test")
-        assert output_path is not None
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(b"0123456789MP4DATA")
-        return NormalizationResult(
-            source_path=input_path,
-            output_path=output_path,
-            action=NormalizationAction.TRANSCODE_FULL,
-            plan=NormalizationPlan(
-                action=NormalizationAction.TRANSCODE_FULL,
-                reasons=("API test",),
-                video_transforms=(VideoTransform.YUV420P_BT709,),
-                audio_transforms=(AudioTransform.AAC_ENCODE,),
-                apply_faststart=True,
-            ),
-            input_size_bytes=input_path.stat().st_size,
-            output_size_bytes=output_path.stat().st_size,
-            output_health=HealthReport(is_healthy=True, has_video_stream=True),
-            output_compatibility=CompatibilityMatrixReport(checks=()),
-            elapsed_seconds=0.02,
-        )
+    def run_ffprobe(self, args: list[str], *, timeout_seconds: int = 30):
+        self.calls += 1
+        return super().run_ffprobe(args, timeout_seconds=timeout_seconds)
+
+    def run_ffmpeg(self, args: list[str], *, timeout_seconds: int = 120):
+        self.calls += 1
+        return super().run_ffmpeg(args, timeout_seconds=timeout_seconds)
 
 
 class FastAPIServiceTests(unittest.TestCase):
-    """Tests fonctionnels de l'API REST FastAPI (Auth JWT, isolation, upload/download)."""
+    """Tests fonctionnels de l'API REST FastAPI (System, Auth JWT/Cookie, Files)."""
 
     def _create_config(self, root: Path, *, max_file_size_mb: int = 10) -> PipelineConfig:
         return PipelineConfig(
             default_api_inputs_dir=root / "api_inputs",
+            default_files_dir=root / "files",
             default_output_dir=root / "outputs",
             default_segments_dir=root / "segments",
             database_url=f"sqlite:///{(root / 'api.db').as_posix()}",
@@ -79,7 +43,14 @@ class FastAPIServiceTests(unittest.TestCase):
             ffmpeg_preset="ultrafast",
         )
 
-    def _register_and_login(self, client: TestClient, *, email: str, username: str, password: str) -> dict[str, str]:
+    def _register_and_login(
+        self,
+        client: TestClient,
+        *,
+        email: str,
+        username: str,
+        password: str,
+    ) -> dict[str, str]:
         reg = client.post(
             "/auth/register",
             json={"email": email, "username": username, "password": password},
@@ -94,68 +65,41 @@ class FastAPIServiceTests(unittest.TestCase):
         token = login.json()["access_token"]
         return {"Authorization": f"Bearer {token}"}
 
-    def _wait_job_terminal(self, client: TestClient, headers: dict[str, str], job_id: str, timeout: float = 5.0) -> dict:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            res = client.get(f"/jobs/transcodes/{job_id}", headers=headers)
-            self.assertEqual(res.status_code, 200, msg=res.text)
-            body = res.json()
-            if body["status"] in {"completed", "failed", "rejected"}:
-                return body
-            time.sleep(0.05)
-        self.fail(f"Job {job_id} did not finish within {timeout}s")
-
-    def _upload_via_chunked_api(
+    def _upload_file(
         self,
         client: TestClient,
         headers: dict[str, str],
         *,
         filename: str,
         payload: bytes,
-        lang: str | None = None,
-        device: str = "cpu",
-        preset: str = "veryfast",
-        crf: int = 23,
-    ) -> str:
-        init_res = client.post(
-            "/jobs/transcodes",
-            headers=headers,
-            json={
-                "filename": filename,
-                "lang": lang,
-                "device": device,
-                "preset": preset,
-                "crf": crf,
-            },
-        )
+        file_type: str | None = None,
+        mime_type: str | None = None,
+    ) -> dict:
+        init_body: dict[str, object] = {"filename": filename}
+        if file_type is not None:
+            init_body["type"] = file_type
+        if mime_type is not None:
+            init_body["mime_type"] = mime_type
+
+        init_res = client.post("/files", headers=headers, json=init_body)
         self.assertEqual(init_res.status_code, 201, msg=init_res.text)
-        job_id = init_res.json()["job_id"]
+        file_id = init_res.json()["file_id"]
 
         chunk_res = client.put(
-            f"/jobs/transcodes/{job_id}/chunks?offset=0",
+            f"/files/{file_id}/chunks?offset=0",
             headers={**headers, "Content-Type": "application/octet-stream"},
             content=payload,
         )
         self.assertEqual(chunk_res.status_code, 200, msg=chunk_res.text)
 
-        commit_res = client.post(f"/jobs/transcodes/{job_id}/commit", headers=headers)
-        self.assertEqual(commit_res.status_code, 202, msg=commit_res.text)
-        return job_id
+        commit_res = client.post(f"/files/{file_id}/commit", headers=headers)
+        self.assertEqual(commit_res.status_code, 200, msg=commit_res.text)
+        return commit_res.json()
 
-    def test_auth_lifecycle_and_protected_endpoints(self) -> None:
+    def test_auth_lifecycle_and_removed_endpoints(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        app = create_app(
-            self._create_config(Path(tmp.name)),
-            worker_factory=lambda cfg, jobs, storage, runner: TranscodeWorker(
-                cfg,
-                jobs,
-                storage,
-                runner,
-                poll_interval_seconds=0.05,
-                pipeline_factory=lambda c, r: _FastFakePipeline(c, r),
-            ),
-        )
+        app = create_app(self._create_config(Path(tmp.name)))
 
         with TestClient(app) as client:
             health = client.get("/health")
@@ -163,7 +107,7 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertTrue(health.json()["worker_running"])
 
             self.assertEqual(client.get("/auth/me").status_code, 401)
-            self.assertEqual(client.get("/jobs/transcodes").status_code, 401)
+            self.assertEqual(client.get("/files").status_code, 401)
             self.assertEqual(
                 client.get("/auth/me", headers={"Authorization": "Bearer bad.token.here"}).status_code,
                 401,
@@ -192,22 +136,18 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertEqual(me.json()["email"], "alice@example.com")
             self.assertEqual(me.json()["username"], "alice")
 
-    def test_upload_validation_and_strict_owner_isolation_and_range_download(self) -> None:
+            # Les anciens endpoints transcode-jobs et media-inspections sont supprimés de l'API HTTP
+            self.assertEqual(client.get("/jobs/transcodes", headers=headers).status_code, 404)
+            self.assertEqual(client.post("/jobs/transcodes", headers=headers, json={"file_id": "x"}).status_code, 404)
+            self.assertEqual(client.post("/files/x/inspections", headers=headers).status_code, 404)
+            self.assertEqual(client.post("/files/x/inspections/health", headers=headers).status_code, 404)
+            self.assertEqual(client.post("/media/inspections", headers=headers).status_code, 404)
+
+    def test_file_upload_types_isolation_range_download_and_delete(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        config = self._create_config(root, max_file_size_mb=1)
-        app = create_app(
-            config,
-            worker_factory=lambda cfg, jobs, storage, runner: TranscodeWorker(
-                cfg,
-                jobs,
-                storage,
-                runner,
-                poll_interval_seconds=0.05,
-                pipeline_factory=lambda c, r: _FastFakePipeline(c, r),
-            ),
-        )
+        app = create_app(self._create_config(root, max_file_size_mb=1))
 
         with TestClient(app) as client:
             headers_a = self._register_and_login(
@@ -223,101 +163,72 @@ class FastAPIServiceTests(unittest.TestCase):
                 password="secret-b",
             )
 
-            # Rejet options invalides / commit vide / taille > 1 Mo
-            bad_device = client.post(
-                "/jobs/transcodes",
-                headers=headers_a,
-                json={"filename": "clip.mkv", "device": "tpu"},
+            # Upload d'une image + d'une vidéo sans transcodage automatique
+            image_file = self._upload_file(
+                client,
+                headers_a,
+                filename="poster.png",
+                payload=b"\x89PNG\r\n\x1a\nfake-png-bytes",
             )
-            self.assertEqual(bad_device.status_code, 400)
+            self.assertEqual(image_file["type"], "image")
+            self.assertEqual(image_file["status"], "ready")
+            self.assertEqual(image_file["mime_type"], "image/png")
 
-            empty_init = client.post(
-                "/jobs/transcodes",
-                headers=headers_a,
-                json={"filename": "empty.mkv"},
-            )
-            self.assertEqual(empty_init.status_code, 201)
-            empty_commit = client.post(
-                f"/jobs/transcodes/{empty_init.json()['job_id']}/commit",
-                headers=headers_a,
-            )
-            self.assertEqual(empty_commit.status_code, 400)
-
-            big_init = client.post(
-                "/jobs/transcodes",
-                headers=headers_a,
-                json={"filename": "big.mkv"},
-            )
-            self.assertEqual(big_init.status_code, 201)
-            oversize = client.put(
-                f"/jobs/transcodes/{big_init.json()['job_id']}/chunks",
-                headers=headers_a,
-                content=b"x" * (1024 * 1024 + 32),
-            )
-            self.assertEqual(oversize.status_code, 413)
-
-            # Upload valide utilisateur A
-            job_id = self._upload_via_chunked_api(
+            payload = b"0123456789MKVDATA" * 10
+            video_file = self._upload_file(
                 client,
                 headers_a,
                 filename="demo_clip.mkv",
-                payload=b"raw-mkv-stream" * 20,
-                lang="fra",
-                device="cpu",
-                preset="ultrafast",
-                crf=23,
+                payload=payload,
             )
+            file_id = video_file["file_id"]
+            self.assertEqual(video_file["type"], "video")
+            self.assertEqual(video_file["role"], "upload")
+            self.assertEqual(video_file["status"], "ready")
+            self.assertIsNotNone(video_file["expires_at"])
+            self.assertEqual(video_file["download_url"], f"/files/{file_id}/download")
 
-            finished = self._wait_job_terminal(client, headers_a, job_id)
-            self.assertEqual(finished["status"], "completed")
-            self.assertEqual(finished["progress_percent"], 100.0)
-            self.assertEqual(finished["download_url"], f"/jobs/transcodes/{job_id}/download")
+            # Filtrage par type
+            vid_list = client.get("/files?type=video", headers=headers_a)
+            self.assertEqual(vid_list.status_code, 200)
+            self.assertEqual(vid_list.json()["total"], 1)
+            self.assertEqual(vid_list.json()["files"][0]["file_id"], file_id)
 
-            # Isolation utilisateur B
-            list_b = client.get("/jobs/transcodes", headers=headers_b)
-            self.assertEqual(list_b.status_code, 200)
-            self.assertEqual(list_b.json()["total"], 0)
-            self.assertEqual(client.get(f"/jobs/transcodes/{job_id}", headers=headers_b).status_code, 403)
-            self.assertEqual(client.get(f"/jobs/transcodes/{job_id}/download", headers=headers_b).status_code, 403)
-            self.assertEqual(client.delete(f"/jobs/transcodes/{job_id}", headers=headers_b).status_code, 403)
-            self.assertEqual(client.get("/jobs/transcodes/missing-id", headers=headers_a).status_code, 404)
+            all_list = client.get("/files", headers=headers_a)
+            self.assertEqual(all_list.status_code, 200)
+            self.assertEqual(all_list.json()["total"], 2)
+
+            # Isolation stricte utilisateur B
+            self.assertEqual(client.get("/files", headers=headers_b).json()["total"], 0)
+            self.assertEqual(client.get(f"/files/{file_id}", headers=headers_b).status_code, 403)
+            self.assertEqual(client.get(f"/files/{file_id}/download", headers=headers_b).status_code, 403)
+            self.assertEqual(client.delete(f"/files/{file_id}", headers=headers_b).status_code, 403)
+            self.assertEqual(client.get("/files/missing-id", headers=headers_a).status_code, 404)
 
             # Téléchargement complet & HTTP Range pour A
-            full_dl = client.get(f"/jobs/transcodes/{job_id}/download", headers=headers_a)
+            full_dl = client.get(f"/files/{file_id}/download", headers=headers_a)
             self.assertEqual(full_dl.status_code, 200)
-            self.assertEqual(full_dl.content, b"0123456789MP4DATA")
+            self.assertEqual(full_dl.content, payload)
 
             range_dl = client.get(
-                f"/jobs/transcodes/{job_id}/download",
+                f"/files/{file_id}/download",
                 headers={**headers_a, "Range": "bytes=0-9"},
             )
             self.assertEqual(range_dl.status_code, 206)
             self.assertEqual(range_dl.content, b"0123456789")
 
-            # Suppression par propriétaire A
-            del_res = client.delete(f"/jobs/transcodes/{job_id}", headers=headers_a)
-            self.assertEqual(del_res.status_code, 204)
-            self.assertEqual(client.get(f"/jobs/transcodes/{job_id}", headers=headers_a).status_code, 404)
+            # Suppression par A
+            self.assertEqual(client.delete(f"/files/{file_id}", headers=headers_a).status_code, 204)
+            self.assertEqual(client.get(f"/files/{file_id}", headers=headers_a).status_code, 404)
 
     def test_httponly_cookie_auth_logout_and_cors_for_react(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        app = create_app(
-            self._create_config(Path(tmp.name)),
-            worker_factory=lambda cfg, jobs, storage, runner: TranscodeWorker(
-                cfg,
-                jobs,
-                storage,
-                runner,
-                poll_interval_seconds=0.05,
-                pipeline_factory=lambda c, r: _FastFakePipeline(c, r),
-            ),
-        )
+        app = create_app(self._create_config(Path(tmp.name)))
 
         with TestClient(app) as client:
-            # Préflight CORS React Vite autorisé vs origine non autorisée
             preflight_ok = client.options(
-                "/jobs/transcodes",
+                "/files",
                 headers={
                     "Origin": "http://localhost:5173",
                     "Access-Control-Request-Method": "POST",
@@ -334,7 +245,7 @@ class FastAPIServiceTests(unittest.TestCase):
             )
 
             preflight_bad = client.options(
-                "/jobs/transcodes",
+                "/files",
                 headers={
                     "Origin": "https://evil.example",
                     "Access-Control-Request-Method": "POST",
@@ -342,7 +253,6 @@ class FastAPIServiceTests(unittest.TestCase):
             )
             self.assertIsNone(preflight_bad.headers.get("access-control-allow-origin"))
 
-            # Register + login pose le cookie HttpOnly dans le client
             reg = client.post(
                 "/auth/register",
                 json={
@@ -362,31 +272,23 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertIn("transcodage_access_token=", set_cookie)
             self.assertIn("HttpOnly", set_cookie)
 
-            # Aucun header Authorization : fonctionne uniquement via le cookie HttpOnly
             me = client.get("/auth/me")
             self.assertEqual(me.status_code, 200)
-            self.assertEqual(me.json()["email"], "react@example.com")
 
-            job_id = self._upload_via_chunked_api(
+            uploaded = self._upload_file(
                 client,
                 {},
                 filename="react_clip.mkv",
-                payload=b"video-bytes" * 10,
+                payload=b"0123456789" * 5,
             )
 
-            finished = self._wait_job_terminal(client, {}, job_id)
-            self.assertEqual(finished["status"], "completed")
-
             stream_range = client.get(
-                f"/jobs/transcodes/{job_id}/download",
+                f"/files/{uploaded['file_id']}/download",
                 headers={"Range": "bytes=0-4"},
             )
             self.assertEqual(stream_range.status_code, 206)
             self.assertEqual(stream_range.content, b"01234")
 
-            self.assertEqual(client.delete(f"/jobs/transcodes/{job_id}").status_code, 204)
-
-            # Déconnexion supprime le cookie HttpOnly
             logout = client.post("/auth/logout")
             self.assertEqual(logout.status_code, 200)
             self.assertTrue(logout.json()["logged_out"])
@@ -395,17 +297,7 @@ class FastAPIServiceTests(unittest.TestCase):
     def test_chunked_streaming_upload_init_chunks_commit_and_overflow(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        app = create_app(
-            self._create_config(Path(tmp.name), max_file_size_mb=1),
-            worker_factory=lambda cfg, jobs, storage, runner: TranscodeWorker(
-                cfg,
-                jobs,
-                storage,
-                runner,
-                poll_interval_seconds=0.05,
-                pipeline_factory=lambda c, r: _FastFakePipeline(c, r),
-            ),
-        )
+        app = create_app(self._create_config(Path(tmp.name), max_file_size_mb=1))
 
         with TestClient(app) as client:
             headers = self._register_and_login(
@@ -416,21 +308,27 @@ class FastAPIServiceTests(unittest.TestCase):
             )
 
             init_res = client.post(
-                "/jobs/transcodes",
+                "/files",
                 headers=headers,
-                json={"filename": "huge_movie.mkv", "lang": "fra", "device": "cpu"},
+                json={"filename": "huge_movie.mkv", "type": "video"},
             )
             self.assertEqual(init_res.status_code, 201, msg=init_res.text)
-            job_id = init_res.json()["job_id"]
+            file_id = init_res.json()["file_id"]
             self.assertEqual(init_res.json()["status"], "uploading")
 
-            # Commit vide refusé (400)
-            empty_commit = client.post(f"/jobs/transcodes/{job_id}/commit", headers=headers)
-            self.assertEqual(empty_commit.status_code, 400)
+            # Commit vide refusé (400) et téléchargement avant commit refusé (409)
+            self.assertEqual(
+                client.post(f"/files/{file_id}/commit", headers=headers).status_code,
+                400,
+            )
+            self.assertEqual(
+                client.get(f"/files/{file_id}/download", headers=headers).status_code,
+                409,
+            )
 
             # Envoi par morceaux binaires directs
             c1 = client.put(
-                f"/jobs/transcodes/{job_id}/chunks?offset=0",
+                f"/files/{file_id}/chunks?offset=0",
                 headers={**headers, "Content-Type": "application/octet-stream"},
                 content=b"chunk-one-",
             )
@@ -438,45 +336,42 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertEqual(c1.json()["received_bytes"], 10)
 
             bad_offset = client.put(
-                f"/jobs/transcodes/{job_id}/chunks?offset=999",
+                f"/files/{file_id}/chunks?offset=999",
                 headers={**headers, "Content-Type": "application/octet-stream"},
                 content=b"ignored",
             )
             self.assertEqual(bad_offset.status_code, 409)
 
             c2 = client.put(
-                f"/jobs/transcodes/{job_id}/chunks?offset=10",
+                f"/files/{file_id}/chunks?offset=10",
                 headers={**headers, "Content-Type": "application/octet-stream"},
                 content=b"chunk-two",
             )
             self.assertEqual(c2.status_code, 200)
             self.assertEqual(c2.json()["received_bytes"], 19)
 
-            commit_res = client.post(f"/jobs/transcodes/{job_id}/commit", headers=headers)
-            self.assertEqual(commit_res.status_code, 202, msg=commit_res.text)
-            self.assertEqual(commit_res.json()["status"], "pending")
-            self.assertEqual(commit_res.json()["input_size_bytes"], 19)
+            commit_res = client.post(f"/files/{file_id}/commit", headers=headers)
+            self.assertEqual(commit_res.status_code, 200, msg=commit_res.text)
+            self.assertEqual(commit_res.json()["status"], "ready")
+            self.assertEqual(commit_res.json()["size_bytes"], 19)
 
-            # Rejet si on essaie d'ajouter un chunk après commit (409)
+            # Aucun chunk autorisé après commit (409)
             after_commit = client.put(
-                f"/jobs/transcodes/{job_id}/chunks",
+                f"/files/{file_id}/chunks",
                 headers=headers,
                 content=b"extra",
             )
             self.assertEqual(after_commit.status_code, 409)
 
-            done = self._wait_job_terminal(client, headers, job_id)
-            self.assertEqual(done["status"], "completed")
-
             # Dépassement taille max (1 Mo) sur un nouvel upload chunké -> 413
             init_big = client.post(
-                "/jobs/transcodes",
+                "/files",
                 headers=headers,
                 json={"filename": "too_big.mkv"},
             )
-            big_id = init_big.json()["job_id"]
+            big_id = init_big.json()["file_id"]
             overflow = client.put(
-                f"/jobs/transcodes/{big_id}/chunks",
+                f"/files/{big_id}/chunks",
                 headers=headers,
                 content=b"x" * (1024 * 1024 + 64),
             )
@@ -484,17 +379,17 @@ class FastAPIServiceTests(unittest.TestCase):
 
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"),
-        "ffmpeg and ffprobe are required for media inspection API tests",
+        "ffmpeg and ffprobe are required for file specifications caching tests",
     )
-    def test_media_inspections_health_matrix_plan_and_job_inspect(self) -> None:
+    def test_file_specifications_lazy_compute_db_cache_lang_and_refresh(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         config = self._create_config(root, max_file_size_mb=5)
-        runner = SubprocessMediaRunner()
+        runner = _CountingMediaRunner()
 
-        src_mkv = root / "inspect_src.mkv"
-        gen = runner.run_ffmpeg(
+        src_mkv = root / "spec_src.mkv"
+        gen = SubprocessMediaRunner().run_ffmpeg(
             [
                 "-hide_banner",
                 "-v",
@@ -525,183 +420,116 @@ class FastAPIServiceTests(unittest.TestCase):
 
         app = create_app(config, runner=runner)
         with TestClient(app) as client:
-            # Accès non authentifié refusé
-            self.assertEqual(
-                client.post(
-                    "/media/inspections/health",
-                    files={"file": ("clip.mkv", io.BytesIO(mkv_bytes), "video/x-matroska")},
-                ).status_code,
-                401,
-            )
+            self.assertEqual(client.get("/files/some-id/specifications").status_code, 401)
 
             headers = self._register_and_login(
                 client,
-                email="inspect@example.com",
-                username="inspectuser",
-                password="inspect-password",
+                email="specs_api@example.com",
+                username="specsapi",
+                password="specs-password",
             )
             headers_other = self._register_and_login(
                 client,
-                email="other_inspect@example.com",
-                username="otherinspect",
+                email="specs_other@example.com",
+                username="specsother",
                 password="other-password",
             )
 
-            # 1. Check health rapide sur média sain et corrompu
-            ok_health = client.post(
-                "/media/inspections/health",
-                headers=headers,
-                files={"file": ("clip.mkv", io.BytesIO(mkv_bytes), "video/x-matroska")},
-            )
-            self.assertEqual(ok_health.status_code, 200, msg=ok_health.text)
-            self.assertTrue(ok_health.json()["is_healthy"])
-            self.assertTrue(ok_health.json()["has_video_stream"])
-
-            bad_inspect = client.post(
-                "/media/inspections",
-                headers=headers,
-                files={"file": ("fake.mp4", io.BytesIO(b"not-a-real-mp4-header"), "video/mp4")},
-            )
-            self.assertEqual(bad_inspect.status_code, 200, msg=bad_inspect.text)
-            bad_body = bad_inspect.json()
-            self.assertFalse(bad_body["health"]["is_healthy"])
-            self.assertIsNone(bad_body["compatibility_matrix"])
-            self.assertEqual(bad_body["normalization_plan"]["action"], "reject")
-
-            # 2. Inspection complète (santé + profil + matrice Web + décision) sur upload MKV
-            full_inspect = client.post(
-                "/media/inspections",
-                headers=headers,
-                data={"lang": "fra"},
-                files={"file": ("clip.mkv", io.BytesIO(mkv_bytes), "video/x-matroska")},
-            )
-            self.assertEqual(full_inspect.status_code, 200, msg=full_inspect.text)
-            body = full_inspect.json()
-            self.assertTrue(body["health"]["is_healthy"])
-            self.assertEqual(body["profile"]["video"]["codec_name"], "h264")
-            self.assertIn("checks", body["compatibility_matrix"])
-            self.assertGreater(len(body["compatibility_matrix"]["checks"]), 5)
-            self.assertEqual(body["normalization_plan"]["action"], "transcode_video")
-
-            # Tous les dossiers temporaires d'inspection doivent être purgés
-            self.assertEqual(list(config.default_api_inputs_dir.glob("health-*")), [])
-            self.assertEqual(list(config.default_api_inputs_dir.glob("inspect-*")), [])
-
-            # 3. Inspection d'un job existant AVANT commit (source) puis APRÈS completion (output)
-            init_res = client.post(
-                "/jobs/transcodes",
-                headers=headers,
-                json={"filename": "clip.mkv", "lang": "fra", "preset": "ultrafast"},
-            )
-            self.assertEqual(init_res.status_code, 201)
-            job_id = init_res.json()["job_id"]
-
-            chunk_res = client.put(
-                f"/jobs/transcodes/{job_id}/chunks?offset=0",
-                headers=headers,
-                content=mkv_bytes,
-            )
-            self.assertEqual(chunk_res.status_code, 200)
-
-            # Autre utilisateur -> 403 ; cible invalide -> 400
-            self.assertEqual(
-                client.post(f"/media/inspections/jobs/{job_id}", headers=headers_other).status_code,
-                403,
+            # Image rejetée (400) & fichier non commité rejeté (409)
+            image = self._upload_file(
+                client,
+                headers,
+                filename="cover.png",
+                payload=b"\x89PNG\r\n\x1a\nfake",
             )
             self.assertEqual(
-                client.post(
-                    f"/media/inspections/jobs/{job_id}?target=invalid",
-                    headers=headers,
-                ).status_code,
+                client.get(f"/files/{image['file_id']}/specifications", headers=headers).status_code,
                 400,
             )
 
-            pre_commit = client.post(f"/media/inspections/jobs/{job_id}", headers=headers)
-            self.assertEqual(pre_commit.status_code, 200, msg=pre_commit.text)
-            self.assertEqual(pre_commit.json()["target_kind"], "job_source")
-            self.assertEqual(pre_commit.json()["normalization_plan"]["action"], "transcode_video")
-
+            pending_init = client.post(
+                "/files",
+                headers=headers,
+                json={"filename": "not_ready.mkv"},
+            )
             self.assertEqual(
-                client.post(f"/jobs/transcodes/{job_id}/commit", headers=headers).status_code,
-                202,
+                client.get(
+                    f"/files/{pending_init.json()['file_id']}/specifications",
+                    headers=headers,
+                ).status_code,
+                409,
             )
-            done = self._wait_job_terminal(client, headers, job_id, timeout=15.0)
-            self.assertEqual(done["status"], "completed")
 
-            post_complete = client.post(f"/media/inspections/jobs/{job_id}", headers=headers)
-            self.assertEqual(post_complete.status_code, 200, msg=post_complete.text)
-            post_body = post_complete.json()
-            self.assertEqual(post_body["target_kind"], "job_output")
-            self.assertEqual(post_body["compatibility_matrix"]["score_percent"], 100.0)
-            self.assertEqual(post_body["normalization_plan"]["action"], "copy_as_is")
-
-    @unittest.skipUnless(
-        shutil.which("ffmpeg") and shutil.which("ffprobe"),
-        "ffmpeg and ffprobe are required for real API integration test",
-    )
-    def test_end_to_end_real_ffmpeg_via_api(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        runner = SubprocessMediaRunner()
-
-        src_mkv = root / "real_api.mkv"
-        gen = runner.run_ffmpeg(
-            [
-                "-hide_banner",
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=1:size=320x240:rate=25",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:duration=1",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-c:a",
-                "aac",
-                "-metadata:s:a:0",
-                "language=fra",
-                str(src_mkv),
-            ],
-            timeout_seconds=30,
-        )
-        self.assertEqual(gen.returncode, 0, msg=gen.stderr)
-
-        app = create_app(self._create_config(root), runner=runner)
-        with TestClient(app) as client:
-            headers = self._register_and_login(
-                client,
-                email="real@example.com",
-                username="realuser",
-                password="real-password",
-            )
-            job_id = self._upload_via_chunked_api(
+            # Upload MKV dans /files
+            uploaded = self._upload_file(
                 client,
                 headers,
-                filename="real_api.mkv",
-                payload=src_mkv.read_bytes(),
-                lang="fra",
-                device="cpu",
-                preset="ultrafast",
+                filename="clip.mkv",
+                payload=mkv_bytes,
+            )
+            file_id = uploaded["file_id"]
+            self.assertEqual(runner.calls, 0)
+
+            self.assertEqual(
+                client.get(f"/files/{file_id}/specifications", headers=headers_other).status_code,
+                403,
             )
 
-            done = self._wait_job_terminal(client, headers, job_id, timeout=15.0)
-            self.assertEqual(done["status"], "completed", msg=done)
-            self.assertEqual(done["web_score_percent"], 100.0)
+            # 1er GET : calcule via FFmpeg/FFprobe et stocke en base (`cached: False`)
+            first = client.get(f"/files/{file_id}/specifications", headers=headers)
+            self.assertEqual(first.status_code, 200, msg=first.text)
+            first_body = first.json()
+            self.assertFalse(first_body["cached"])
+            self.assertTrue(first_body["health"]["is_healthy"])
+            self.assertEqual(first_body["profile"]["video"]["codec_name"], "h264")
+            self.assertGreater(len(first_body["compatibility_matrix"]["checks"]), 5)
+            self.assertEqual(first_body["normalization_plan"]["action"], "transcode_video")
+            self.assertGreater(runner.calls, 0)
+            calls_after_first = runner.calls
 
-            dl = client.get(f"/jobs/transcodes/{job_id}/download", headers=headers)
-            self.assertEqual(dl.status_code, 200)
-            self.assertGreater(len(dl.content), 1000)
-            self.assertIn(b"ftyp", dl.content[:64])
+            # 2e GET : lit directement la DB sans AUCUN appel FFmpeg/FFprobe (`cached: True`)
+            second = client.get(f"/files/{file_id}/specifications", headers=headers)
+            self.assertEqual(second.status_code, 200, msg=second.text)
+            second_body = second.json()
+            self.assertTrue(second_body["cached"])
+            self.assertEqual(runner.calls, calls_after_first)
+            self.assertEqual(second_body["normalization_plan"], first_body["normalization_plan"])
 
-            self.assertEqual(client.delete(f"/jobs/transcodes/{job_id}", headers=headers).status_code, 204)
+            # Changement de langue (`?lang=fra`) : recalcule et met à jour le cache DB
+            with_lang = client.get(f"/files/{file_id}/specifications?lang=fra", headers=headers)
+            self.assertEqual(with_lang.status_code, 200, msg=with_lang.text)
+            self.assertFalse(with_lang.json()["cached"])
+            self.assertEqual(with_lang.json()["preferred_audio_lang"], "fra")
+            calls_after_lang = runner.calls
+            self.assertGreater(calls_after_lang, calls_after_first)
+
+            # Nouveau GET avec la même langue -> cache HIT (`cached: True`, 0 appel FFmpeg)
+            with_lang_cached = client.get(
+                f"/files/{file_id}/specifications?lang=fra",
+                headers=headers,
+            )
+            self.assertEqual(with_lang_cached.status_code, 200)
+            self.assertTrue(with_lang_cached.json()["cached"])
+            self.assertEqual(runner.calls, calls_after_lang)
+
+            # `?cache=false` contourne le cache et met à jour la base
+            bypassed = client.get(
+                f"/files/{file_id}/specifications?lang=fra&cache=false",
+                headers=headers,
+            )
+            self.assertEqual(bypassed.status_code, 200)
+            self.assertFalse(bypassed.json()["cached"])
+            self.assertGreater(runner.calls, calls_after_lang)
+            calls_after_bypass = runner.calls
+
+            # Appel suivant avec `?cache=true` (défaut) -> réutilise la base (0 appel FFmpeg)
+            cached_again = client.get(
+                f"/files/{file_id}/specifications?lang=fra&cache=true",
+                headers=headers,
+            )
+            self.assertEqual(cached_again.status_code, 200)
+            self.assertTrue(cached_again.json()["cached"])
+            self.assertEqual(runner.calls, calls_after_bypass)
 
 
 if __name__ == "__main__":

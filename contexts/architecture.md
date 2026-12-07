@@ -30,35 +30,34 @@ src/transcodage/
 ├── domain/                       # Cœur métier pur (zéro FastAPI, zéro SQLAlchemy, aucun .py nu)
 │   ├── common/                   # Exceptions métier (TranscodeError...) + StorageBackend
 │   ├── users/                    # Entité User + Port UserRepository
-│   ├── auth/                     # Ports PasswordHasherPort, TokenServicePort
+│   ├── files/                    # Entité StoredFile, FileSpecifications + Ports FileReadStore/FileWriteStore/FileSpecificationsRepository
 │   ├── jobs/
-│   │   └── transcodes/            # TranscodeJob, JobStatus, JobParameters, Ports ségrégués
+│   │   └── transcodes/           # TranscodeJob, JobStatus, JobParameters, Ports ségrégués
+│   ├── auth/                     # Ports PasswordHasherPort, TokenServicePort
 │   └── media/                    # Moteur vidéo FFmpeg (BaseVideo, SourceVideo, VideoSegment, WebCompatibilityEvaluator, NormalizationPlanner...)
 │
 ├── services/                     # Couche Application (Use Cases 100% Python pur)
 │   ├── auth/                     # AuthService (register, authenticate, verify_token)
+│   ├── files/                    # FileService (uploads async) + FileSpecificationsService (calcul + cache DB)
 │   ├── jobs/
-│   │   └── transcodes/           # JobService (uploads chunkés, gestion et suppression des jobs)
+│   │   └── transcodes/           # JobService (création sur file_id existant, consultation et suppression des jobs)
 │   └── media/
-│       └── inspections/          # MediaInspectionService (santé, profil, matrice Web, décision)
+│       └── inspections/          # MediaInspectionService (santé, profil, matrice Web, décision sur file_id)
 │
 ├── infrastructure/               # Adaptateurs techniques implémentant les Ports (aucun .py nu)
-│   ├── persistence/              # DatabaseManager + ORM SQLAlchemy + Alembic + User/Job Repositories
+│   ├── persistence/              # DatabaseManager + ORM SQLAlchemy + Alembic + User/File/Job Repositories
 │   ├── security/                 # PasswordHasher (scrypt), TokenService (JWT HS256)
-│   ├── storage/                  # LocalStorageBackend (extensible S3/R2)
+│   ├── storage/                  # LocalStorageBackend (storage/files & storage/outputs, extensible S3/R2)
 │   ├── media/                    # SubprocessMediaRunner, FFmpegCommandBuilder, FFmpegProgress, Workspace
 │   └── observability/            # LoggingConfigurator
 │
 ├── worker/                       # Exécution asynchrone bornée (1 job à la fois)
-│   └── transcode_worker.py       # TranscodeWorker (consomme WorkerJobStore + StorageBackend)
+│   └── transcode_worker.py       # TranscodeWorker (conserve les fichiers sources sous TTL, crée les sorties dans `files`)
 │
 └── api/                          # Adaptateur HTTP FastAPI découpé par domaine métier
     ├── common/                   # AppContainer, dependencies, exception_handlers
     ├── auth/                     # DTOs + AuthController (/auth/*)
-    ├── jobs/
-    │   └── transcodes/           # DTOs + JobsController (/jobs/transcodes/*)
-    ├── media/
-    │   └── inspections/          # DTOs + MediaInspectionsController (/media/inspections/*)
+    ├── files/                    # DTOs + FilesController (/files/* dont GET /files/{id}/specifications)
     ├── system/                   # DTOs + SystemController (/health)
     └── app.py                    # Point d'entrée Uvicorn create_app()
 ```

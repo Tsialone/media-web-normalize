@@ -12,6 +12,8 @@ from transcodage.infrastructure.media import (
 from transcodage.infrastructure.observability import LoggingConfigurator
 from transcodage.infrastructure.persistence import (
     DatabaseManager,
+    SQLAlchemyFileRepository,
+    SQLAlchemyFileSpecificationsRepository,
     SQLAlchemyJobRepository,
     SQLAlchemyUserRepository,
 )
@@ -28,6 +30,8 @@ __all__ = [
     "LogProgressReporter",
     "LoggingConfigurator",
     "PasswordHasher",
+    "SQLAlchemyFileRepository",
+    "SQLAlchemyFileSpecificationsRepository",
     "SQLAlchemyJobRepository",
     "SQLAlchemyUserRepository",
     "StorageBackend",

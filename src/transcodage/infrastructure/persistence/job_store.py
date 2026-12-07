@@ -36,6 +36,8 @@ class SQLAlchemyJobRepository:
         record = TranscodeJobRecord(
             job_id=job.job_id,
             user_id=job.user_id,
+            source_file_id=job.source_file_id,
+            output_file_id=job.output_file_id,
             source_filename=job.source_filename,
             input_path=str(job.input_path),
             output_path=str(job.output_path) if job.output_path is not None else None,
@@ -150,6 +152,7 @@ class SQLAlchemyJobRepository:
         job_id: str,
         *,
         output_path: Path,
+        output_file_id: str | None = None,
         action: str | None,
         output_size_bytes: int,
         web_score_percent: float | None,
@@ -160,6 +163,7 @@ class SQLAlchemyJobRepository:
             record = self._require_record(session, job_id)
             record.status = JobStatus.COMPLETED.value
             record.output_path = str(output_path)
+            record.output_file_id = output_file_id
             record.action = action
             record.output_size_bytes = output_size_bytes
             record.web_score_percent = web_score_percent
@@ -224,6 +228,20 @@ class SQLAlchemyJobRepository:
                 counts[JobStatus(raw_status)] = int(total)
         return counts
 
+    def has_active_jobs_for_file(self, file_id: str) -> bool:
+        """Indique si un fichier source est référencé par un job actif (`pending`/`running`)."""
+        with self._db.session_scope() as session:
+            count = session.scalar(
+                select(func.count(TranscodeJobRecord.job_id))
+                .where(TranscodeJobRecord.source_file_id == file_id)
+                .where(
+                    TranscodeJobRecord.status.in_(
+                        (JobStatus.UPLOADING.value, JobStatus.PENDING.value, JobStatus.RUNNING.value)
+                    )
+                )
+            )
+            return bool(count and count > 0)
+
     def recover_interrupted_jobs(self) -> int:
         """Remet en `PENDING` les jobs restés `RUNNING` après un arrêt brutal."""
         with self._lock, self._db.session_scope() as session:
@@ -275,6 +293,8 @@ class SQLAlchemyJobRepository:
         return TranscodeJob(
             job_id=record.job_id,
             user_id=record.user_id,
+            source_file_id=record.source_file_id,
+            output_file_id=record.output_file_id,
             source_filename=record.source_filename,
             input_path=Path(record.input_path),
             output_path=Path(record.output_path) if record.output_path is not None else None,

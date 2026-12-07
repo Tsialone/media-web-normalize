@@ -7,8 +7,8 @@ from transcodage.api.common.container import AppContainer
 from transcodage.domain.common import AuthenticationError
 from transcodage.domain.users import User
 from transcodage.services.auth import AuthService
+from transcodage.services.files import FileService, FileSpecificationsService
 from transcodage.services.jobs import JobService
-from transcodage.services.media import MediaInspectionService
 
 _BEARER_SCHEME = HTTPBearer(auto_error=False)
 
@@ -23,16 +23,21 @@ def get_auth_service(container: AppContainer = Depends(get_container)) -> AuthSe
     return container.auth_service
 
 
-def get_job_service(container: AppContainer = Depends(get_container)) -> JobService:
-    """Fournit le service métier des jobs de transcodage."""
-    return container.job_service
+def get_file_service(container: AppContainer = Depends(get_container)) -> FileService:
+    """Fournit le service métier de gestion des fichiers (`files`)."""
+    return container.file_service
 
 
-def get_inspection_service(
+def get_file_specifications_service(
     container: AppContainer = Depends(get_container),
-) -> MediaInspectionService:
-    """Fournit le service métier d'inspection média (santé, matrice Web, décision)."""
-    return container.inspection_service
+) -> FileSpecificationsService:
+    """Fournit le service de calcul et cache DB des spécifications de fichier."""
+    return container.file_specifications_service
+
+
+def get_job_service(container: AppContainer = Depends(get_container)) -> JobService:
+    """Fournit le service métier des jobs (métriques de file / worker)."""
+    return container.job_service
 
 
 def get_current_user(

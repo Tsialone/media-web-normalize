@@ -12,7 +12,9 @@ from transcodage.domain.common import (
     JobNotFoundError,
     JobStateConflictError,
     StorageBackend,
+    StoredFileNotFoundError,
 )
+from transcodage.domain.files import FileReadStore, StoredFile
 from transcodage.domain.jobs import JobReadStore, JobStatus, TranscodeJob
 from transcodage.domain.media import (
     BaseVideo,
@@ -49,11 +51,13 @@ class MediaInspectionService:
         runner: CommandRunner,
         storage: StorageBackend,
         job_read_store: JobReadStore,
+        file_read_store: FileReadStore | None = None,
     ) -> None:
         self._config = config
         self._runner = runner
         self._storage = storage
         self._job_read_store = job_read_store
+        self._file_read_store = file_read_store
 
     def _effective_config(
         self,
@@ -70,6 +74,46 @@ class MediaInspectionService:
             self._config,
             preferred_audio_lang=lang,
             health_check_mode="full" if full_health_check else "sample",
+        )
+
+    def _require_owned_video_file(self, user: User, file_id: str) -> tuple[StoredFile, Path]:
+        user.ensure_active()
+        if self._file_read_store is None:
+            raise InvalidMediaError("File store is not configured")
+        stored_file = self._file_read_store.get(file_id)
+        if stored_file is None:
+            raise StoredFileNotFoundError(f"File '{file_id}' not found")
+        stored_file.assert_owned_by(user)
+        return stored_file, stored_file.ensure_video()
+
+    def check_file_health(
+        self,
+        user: User,
+        *,
+        file_id: str,
+        full_health_check: bool = False,
+    ) -> HealthReport:
+        """Exécute `check_health()` sur un fichier vidéo déjà uploadé sans ré-upload."""
+        _, media_path = self._require_owned_video_file(user, file_id)
+        cfg = self._effective_config(full_health_check=full_health_check)
+        return BaseVideo(path=media_path, config=cfg, runner=self._runner).check_health()
+
+    def inspect_file(
+        self,
+        user: User,
+        *,
+        file_id: str,
+        preferred_audio_lang: str | None = None,
+        full_health_check: bool = False,
+    ) -> MediaInspectionOutcome:
+        """Analyse complète d'un fichier vidéo déjà uploadé sans ré-upload."""
+        stored_file, media_path = self._require_owned_video_file(user, file_id)
+        return self.inspect_path(
+            media_path,
+            source_filename=stored_file.original_filename,
+            target_kind=stored_file.role.value,
+            preferred_audio_lang=preferred_audio_lang,
+            full_health_check=full_health_check,
         )
 
     def check_health_on_upload(

@@ -50,6 +50,70 @@ class UserRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+class StoredFileRecord(Base):
+    """Table ORM des fichiers uploadés et générés."""
+
+    __tablename__ = "files"
+    __table_args__ = (
+        Index("ix_files_user_created", "user_id", "created_at"),
+        Index("ix_files_user_type", "user_id", "file_type"),
+        Index("ix_files_expires_at", "expires_at"),
+    )
+
+    file_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_file_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("files.file_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FileSpecificationsRecord(Base):
+    """Table ORM des spécifications et matrice Web mises en cache pour chaque fichier."""
+
+    __tablename__ = "file_specifications"
+    __table_args__ = (
+        Index("ix_file_specifications_user_id", "user_id"),
+        Index("ix_file_specifications_action", "recommended_action"),
+    )
+
+    file_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("files.file_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    is_healthy: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    has_video_stream: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    web_score_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    compatibility_level: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    recommended_action: Mapped[str] = mapped_column(String(32), nullable=False)
+    preferred_audio_lang: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    health_check_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="sample")
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class TranscodeJobRecord(Base):
     """Table ORM de la file persistante des jobs de normalisation."""
 
@@ -57,6 +121,7 @@ class TranscodeJobRecord(Base):
     __table_args__ = (
         Index("ix_jobs_status_created", "status", "created_at"),
         Index("ix_jobs_user_created", "user_id", "created_at"),
+        Index("ix_jobs_source_file_id", "source_file_id"),
     )
 
     job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -64,6 +129,16 @@ class TranscodeJobRecord(Base):
         String(64),
         ForeignKey("users.user_id", ondelete="CASCADE"),
         nullable=False,
+    )
+    source_file_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("files.file_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    output_file_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("files.file_id", ondelete="SET NULL"),
+        nullable=True,
     )
     source_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     input_path: Mapped[str] = mapped_column(Text, nullable=False)

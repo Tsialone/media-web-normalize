@@ -19,6 +19,9 @@ class JobReadStore(Protocol):
     def count_by_status(self) -> dict[JobStatus, int]:
         ...
 
+    def has_active_jobs_for_file(self, file_id: str) -> bool:
+        ...
+
 
 class JobWriteStore(Protocol):
     """Port d'écriture applicative des jobs."""
@@ -60,6 +63,7 @@ class WorkerJobStore(Protocol):
         job_id: str,
         *,
         output_path: Path,
+        output_file_id: str | None = None,
         action: str | None,
         output_size_bytes: int,
         web_score_percent: float | None,

@@ -25,6 +25,7 @@ class LocalStorageBackend:
     def __init__(self, config: PipelineConfig) -> None:
         self._config = config
         self._inputs_root = Path(config.default_api_inputs_dir)
+        self._files_root = Path(config.default_files_dir)
         self._outputs_root = Path(config.default_output_dir)
 
     @staticmethod
@@ -40,6 +41,13 @@ class LocalStorageBackend:
         job_dir.mkdir(parents=True, exist_ok=True)
         return job_dir / safe_name
 
+    def prepare_file_upload_target(self, file_id: str, filename: str) -> Path:
+        """Prépare le chemin destination isolé sous `storage/files/<file_id>/`."""
+        safe_name = self.sanitize_filename(filename)
+        file_dir = self._files_root / file_id
+        file_dir.mkdir(parents=True, exist_ok=True)
+        return file_dir / safe_name
+
     def append_upload_chunk(
         self,
         dest_path: Path,
@@ -48,9 +56,9 @@ class LocalStorageBackend:
         expected_offset: int | None = None,
     ) -> int:
         """Ajoute un bloc binaire en vérifiant l'offset et le plafond anti-DoS."""
-        resolved_root = self._inputs_root.resolve()
         resolved_dest = Path(dest_path).resolve()
-        if not resolved_dest.is_relative_to(resolved_root):
+        allowed_roots = (self._inputs_root.resolve(), self._files_root.resolve())
+        if not any(resolved_dest.is_relative_to(root) for root in allowed_roots):
             raise InvalidMediaError("Invalid upload target path")
 
         resolved_dest.parent.mkdir(parents=True, exist_ok=True)
@@ -125,6 +133,20 @@ class LocalStorageBackend:
         if job_dir.exists():
             shutil.rmtree(job_dir, ignore_errors=True)
             logger.debug("Deleted API input directory for job=%s", job_id)
+
+    def delete_file_dir(self, file_id: str) -> None:
+        file_dir = self._files_root / file_id
+        if file_dir.exists():
+            shutil.rmtree(file_dir, ignore_errors=True)
+            logger.debug("Deleted file directory for file_id=%s", file_id)
+
+    def delete_stored_file(self, file_id: str, storage_path: Path | None = None) -> None:
+        self.delete_file_dir(file_id)
+        if storage_path is not None:
+            resolved = Path(storage_path)
+            if resolved.is_file():
+                resolved.unlink(missing_ok=True)
+                logger.debug("Deleted stored file '%s' for file_id=%s", resolved, file_id)
 
     def delete_job_files(self, job_id: str, output_path: Path | None = None) -> None:
         self.delete_input_dir(job_id)

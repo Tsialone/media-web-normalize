@@ -5,7 +5,13 @@ from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
 
-from transcodage.domain.common import JobNotFoundError, StorageBackend
+from transcodage.domain.common import (
+    InvalidMediaError,
+    JobNotFoundError,
+    StorageBackend,
+    StoredFileNotFoundError,
+)
+from transcodage.domain.files import FileReadStore
 from transcodage.domain.jobs import (
     JobParameters,
     JobQueueNotifier,
@@ -28,11 +34,50 @@ class JobService:
         write_store: JobWriteStore,
         storage: StorageBackend,
         notifier: JobQueueNotifier,
+        file_read_store: FileReadStore | None = None,
     ) -> None:
         self._read_store = read_store
         self._write_store = write_store
         self._storage = storage
         self._notifier = notifier
+        self._file_read_store = file_read_store
+
+    def create_from_file(
+        self,
+        user: User,
+        *,
+        file_id: str,
+        parameters: JobParameters,
+    ) -> TranscodeJob:
+        """Crée un job asynchrone à partir d'un fichier vidéo déjà uploadé (`files`)."""
+        user.ensure_active()
+        if self._file_read_store is None:
+            raise InvalidMediaError("File store is not configured")
+
+        stored_file = self._file_read_store.get(file_id)
+        if stored_file is None:
+            raise StoredFileNotFoundError(f"File '{file_id}' not found")
+        stored_file.assert_owned_by(user)
+        input_path = stored_file.ensure_video()
+
+        job = TranscodeJob.create_pending(
+            job_id=uuid4().hex,
+            user=user,
+            source_filename=stored_file.original_filename,
+            input_path=input_path,
+            input_size_bytes=stored_file.size_bytes,
+            parameters=parameters,
+            source_file_id=stored_file.file_id,
+        )
+        created = self._write_store.enqueue(job)
+        self._notifier.notify()
+        logger.info(
+            "Submitted transcoding job_id=%s from file_id=%s for user_id=%s",
+            created.job_id,
+            stored_file.file_id,
+            user.user_id,
+        )
+        return created
 
     def submit_upload(
         self,
@@ -172,10 +217,14 @@ class JobService:
         return job.ensure_downloadable()
 
     def delete_owned_job(self, user: User, job_id: str) -> None:
-        """Supprime un job non actif et purge ses fichiers associés."""
+        """Supprime un job non actif et nettoie uniquement ses artefacts transitoires."""
         job = self.get_owned_job(user, job_id)
         job.ensure_deletable()
-        self._storage.delete_job_files(job.job_id, output_path=job.output_path)
+        if job.source_file_id is None:
+            output_to_delete = job.output_path if job.output_file_id is None else None
+            self._storage.delete_job_files(job.job_id, output_path=output_to_delete)
+        elif job.output_file_id is None and job.output_path is not None:
+            self._storage.delete_job_files(job.job_id, output_path=job.output_path)
         self._write_store.delete_job(job.job_id)
         logger.info("Deleted job_id=%s by user_id=%s", job.job_id, user.user_id)
 
