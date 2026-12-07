@@ -256,27 +256,23 @@ class BaseVideo:
 
         return errors, warnings
 
-    def _run_decode_integrity_check(
+    def _run_decode_pass(
         self,
+        *,
         video_index: int,
+        seek_seconds: float | None = None,
+        sample_duration: float | None = None,
     ) -> tuple[int, list[str]]:
-        """Exécute un décodage léger vers null avec -xerror pour détecter les corruptions."""
+        args = ["-hide_banner", "-v", "error", "-xerror"]
+        if seek_seconds is not None:
+            args.extend(["-ss", f"{seek_seconds:.2f}"])
+        args.extend(["-i", str(self._path)])
+        if sample_duration is not None:
+            args.extend(["-t", f"{sample_duration:.2f}"])
+        args.extend(["-map", f"0:{video_index}", "-map", "0:a?", "-fps_mode", "vfr", "-f", "null", "-"])
+
         result = self._runner.run_ffmpeg(
-            [
-                "-hide_banner",
-                "-v",
-                "error",
-                "-xerror",
-                "-i",
-                str(self._path),
-                "-map",
-                f"0:{video_index}",
-                "-map",
-                "0:a?",
-                "-f",
-                "null",
-                "-",
-            ],
+            args,
             timeout_seconds=self._config.health_timeout_seconds,
         )
         error_lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
@@ -284,6 +280,43 @@ class BaseVideo:
         if result.returncode != 0 and not unique_errors:
             unique_errors.append(f"ffmpeg decode check failed with exit code {result.returncode}")
         return len(error_lines), unique_errors
+
+    def _run_decode_integrity_check(
+        self,
+        video_index: int,
+        duration_seconds: float,
+        full_decode: bool,
+    ) -> tuple[int, list[str]]:
+        """Exécute un décodage complet ou échantillonné (début/milieu/fin) avec -xerror."""
+        use_full = (
+            full_decode
+            or self._config.health_check_mode.lower() == "full"
+            or duration_seconds <= self._config.health_sample_threshold_seconds
+        )
+        if use_full:
+            return self._run_decode_pass(video_index=video_index)
+
+        windows = (
+            (0.0, 3.0),
+            (max(0.0, (duration_seconds / 2.0) - 1.5), 3.0),
+            (max(0.0, duration_seconds - 4.0), 4.0),
+        )
+        total_errors_count = 0
+        collected_errors: list[str] = []
+        for offset, window in windows:
+            count, window_errors = self._run_decode_pass(
+                video_index=video_index,
+                seek_seconds=offset,
+                sample_duration=window,
+            )
+            total_errors_count += count
+            for err in window_errors:
+                if err not in collected_errors:
+                    collected_errors.append(err)
+            if total_errors_count > 0 or window_errors:
+                break
+
+        return total_errors_count, collected_errors[:5]
 
     def _finalize_health_report(self, report: HealthReport) -> HealthReport:
         if report.is_healthy:
@@ -301,9 +334,14 @@ class BaseVideo:
             )
         return report
 
-    def check_health(self) -> HealthReport:
+    def check_health(self, *, full_decode: bool = False) -> HealthReport:
         """Vérifie l'intégrité, la présence d'un flux vidéo et la décodabilité."""
-        logger.info("Starting health check for '%s'", self._path)
+        effective_mode = (
+            "full"
+            if (full_decode or self._config.health_check_mode.lower() == "full")
+            else "sample"
+        )
+        logger.info("Starting health check for '%s' (mode=%s)", self._path, effective_mode)
         errors: list[str] = []
         warnings: list[str] = []
 
@@ -392,7 +430,11 @@ class BaseVideo:
             )
 
         try:
-            decode_errors_count, decode_errors = self._run_decode_integrity_check(int(video_index))
+            decode_errors_count, decode_errors = self._run_decode_integrity_check(
+                int(video_index),
+                duration_seconds=duration,
+                full_decode=full_decode,
+            )
         except CommandTimeoutError as exc:
             return self._finalize_health_report(
                 HealthReport(
@@ -520,9 +562,13 @@ class BaseVideo:
         output_path: Path,
         plan: NormalizationPlan | None = None,
         profile: MediaProfile | None = None,
+        progress_label: str | None = None,
+        video_encoder: str | None = None,
+        apply_faststart: bool | None = None,
     ) -> NormalizationResult:
         """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
         from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
+        from transcodage.infrastructure.progress import LogProgressReporter
 
         started_at = time.monotonic()
         input_size = self.size_bytes
@@ -561,17 +607,41 @@ class BaseVideo:
                     shutil.move(str(temp_output), str(target_path))
             else:
                 assert resolved_profile is not None
-                ffmpeg_args = FFmpegCommandBuilder(self._config).build_args(
+                builder = FFmpegCommandBuilder(self._config)
+                selected_encoder = (
+                    video_encoder
+                    if video_encoder is not None
+                    else (
+                        builder.resolve_video_encoder(self._runner)
+                        if resolved_plan.requires_video_encode
+                        else "copy"
+                    )
+                )
+                ffmpeg_args = builder.build_args(
                     input_path=self._path,
                     output_path=temp_output,
                     profile=resolved_profile,
                     plan=resolved_plan,
+                    video_encoder=selected_encoder,
+                    apply_faststart=apply_faststart,
                 )
                 logger.debug("Running FFmpeg normalization args: %s", ffmpeg_args)
-                result = self._runner.run_ffmpeg(
-                    ffmpeg_args,
-                    timeout_seconds=self._config.transcode_timeout_seconds,
+                reporter = LogProgressReporter(
+                    total_duration_seconds=resolved_profile.container.duration_seconds,
+                    label=progress_label or f"Progression ({self._path.name})",
                 )
+                run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
+                if callable(run_with_progress):
+                    result = run_with_progress(
+                        ffmpeg_args,
+                        timeout_seconds=self._config.transcode_timeout_seconds,
+                        on_progress=reporter.on_progress,
+                    )
+                else:
+                    result = self._runner.run_ffmpeg(
+                        ffmpeg_args,
+                        timeout_seconds=self._config.transcode_timeout_seconds,
+                    )
                 if result.returncode != 0:
                     details = result.stderr.strip() or f"exit code {result.returncode}"
                     raise TranscodeError(

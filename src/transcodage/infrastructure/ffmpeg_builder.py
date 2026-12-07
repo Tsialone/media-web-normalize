@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from transcodage.config.settings import PipelineConfig
 from transcodage.domain.decision import (
@@ -9,14 +11,78 @@ from transcodage.domain.decision import (
     NormalizationPlan,
     VideoTransform,
 )
+from transcodage.domain.exceptions import ResourceLimitError
 from transcodage.domain.models import MediaProfile
+
+if TYPE_CHECKING:
+    from transcodage.infrastructure.runner import CommandRunner
+
+logger = logging.getLogger(__name__)
+
+_GPU_ENCODER_CANDIDATES = (
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_videotoolbox",
+)
 
 
 class FFmpegCommandBuilder:
-    """Construit des commandes FFmpeg déterministes adaptées aux ressources limitées."""
+    """Construit des commandes FFmpeg déterministes (CPU libx264 ou GPU matériel)."""
 
     def __init__(self, config: PipelineConfig) -> None:
         self._config = config
+
+    @staticmethod
+    def _probe_encoder(runner: CommandRunner, encoder: str, timeout_seconds: int = 10) -> bool:
+        """Teste rapidement si un encodeur matériel H.264 est utilisable sur l'hôte."""
+        result = runner.run_ffmpeg(
+            [
+                "-hide_banner",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=320x240:d=0.1",
+                "-frames:v",
+                "1",
+                "-c:v",
+                encoder,
+                "-f",
+                "null",
+                "-",
+            ],
+            timeout_seconds=timeout_seconds,
+        )
+        return result.returncode == 0
+
+    def resolve_video_encoder(self, runner: CommandRunner) -> str:
+        """Sélectionne l'encodeur vidéo (libx264 ou GPU) selon processing_device."""
+        device = self._config.processing_device.lower()
+        if device == "cpu":
+            return "libx264"
+
+        preferred = self._config.gpu_encoder.lower()
+        candidates = (
+            (preferred,)
+            if preferred != "auto"
+            else _GPU_ENCODER_CANDIDATES
+        )
+
+        for candidate in candidates:
+            if self._probe_encoder(runner, candidate):
+                logger.info("Selected GPU H.264 encoder '%s' (device=%s)", candidate, device)
+                return candidate
+
+        if device == "gpu":
+            raise ResourceLimitError(
+                f"No usable GPU H.264 encoder found (tried {', '.join(candidates)}). "
+                "Use --device cpu or --device auto."
+            )
+
+        logger.warning("No usable GPU encoder found; falling back to CPU libx264")
+        return "libx264"
 
     @staticmethod
     def _parse_sar(raw_sar: str | None) -> float:
@@ -118,6 +184,93 @@ class FFmpegCommandBuilder:
         stages.append("format=yuv420p")
         return ",".join(stages)
 
+    def _append_video_encoder_args(self, args: list[str], encoder: str) -> None:
+        maxrate = f"{self._config.video_maxrate_kbps}k"
+        bufsize = f"{self._config.video_bufsize_kbps}k"
+        crf = str(self._config.video_crf)
+
+        if encoder == "h264_nvenc":
+            args.extend(
+                [
+                    "-c:v",
+                    "h264_nvenc",
+                    "-preset",
+                    "p4",
+                    "-rc",
+                    "vbr",
+                    "-cq",
+                    crf,
+                    "-b:v",
+                    "0",
+                    "-maxrate",
+                    maxrate,
+                    "-bufsize",
+                    bufsize,
+                ]
+            )
+        elif encoder == "h264_qsv":
+            args.extend(
+                [
+                    "-c:v",
+                    "h264_qsv",
+                    "-preset",
+                    "veryfast",
+                    "-global_quality",
+                    crf,
+                    "-maxrate",
+                    maxrate,
+                    "-bufsize",
+                    bufsize,
+                ]
+            )
+        elif encoder == "h264_amf":
+            args.extend(
+                [
+                    "-c:v",
+                    "h264_amf",
+                    "-quality",
+                    "speed",
+                    "-rc",
+                    "cqp",
+                    "-qp_i",
+                    crf,
+                    "-qp_p",
+                    crf,
+                    "-maxrate",
+                    maxrate,
+                    "-bufsize",
+                    bufsize,
+                ]
+            )
+        elif encoder == "h264_videotoolbox":
+            args.extend(
+                [
+                    "-c:v",
+                    "h264_videotoolbox",
+                    "-q:v",
+                    "65",
+                    "-maxrate",
+                    maxrate,
+                    "-bufsize",
+                    bufsize,
+                ]
+            )
+        else:
+            args.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    self._config.ffmpeg_preset,
+                    "-crf",
+                    crf,
+                    "-maxrate",
+                    maxrate,
+                    "-bufsize",
+                    bufsize,
+                ]
+            )
+
     def build_args(
         self,
         *,
@@ -125,6 +278,8 @@ class FFmpegCommandBuilder:
         output_path: Path,
         profile: MediaProfile,
         plan: NormalizationPlan,
+        video_encoder: str = "libx264",
+        apply_faststart: bool | None = None,
     ) -> list[str]:
         """Génère la liste d'arguments FFmpeg pour exécuter NormalizationPlan."""
         if plan.action in {NormalizationAction.REJECT, NormalizationAction.COPY_AS_IS}:
@@ -158,22 +313,10 @@ class FFmpegCommandBuilder:
             gop_size = max(2, int(round(target_fps * 2)))
             vf_chain = self._build_video_filter_chain(profile, plan, target_fps)
 
+            args.extend(["-vf", vf_chain, "-fps_mode", "cfr"])
+            self._append_video_encoder_args(args, video_encoder)
             args.extend(
                 [
-                    "-vf",
-                    vf_chain,
-                    "-fps_mode",
-                    "cfr",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    self._config.ffmpeg_preset,
-                    "-crf",
-                    str(self._config.video_crf),
-                    "-maxrate",
-                    f"{self._config.video_maxrate_kbps}k",
-                    "-bufsize",
-                    f"{self._config.video_bufsize_kbps}k",
                     "-profile:v",
                     "high",
                     "-level:v",
@@ -219,7 +362,8 @@ class FFmpegCommandBuilder:
         if plan.requires_video_encode or plan.requires_audio_encode:
             args.extend(["-threads", str(self._config.ffmpeg_threads)])
 
-        if plan.apply_faststart:
+        use_faststart = plan.apply_faststart if apply_faststart is None else apply_faststart
+        if use_faststart:
             args.extend(["-movflags", "+faststart"])
 
         args.append(str(output_path))

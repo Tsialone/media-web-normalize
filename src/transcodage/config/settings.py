@@ -6,6 +6,15 @@ import tempfile
 
 
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+_VALID_HEALTH_MODES = frozenset({"sample", "full"})
+_VALID_DEVICES = frozenset({"cpu", "gpu", "auto"})
+_VALID_GPU_ENCODERS = frozenset({
+    "auto",
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_videotoolbox",
+})
 
 
 @dataclass(frozen=True)
@@ -65,7 +74,9 @@ class PipelineConfig:
     probe_timeout_seconds: int = 30
     split_timeout_seconds: int = 300
     health_timeout_seconds: int = 120
-    transcode_timeout_seconds: int = 900
+    health_check_mode: str = "sample"
+    health_sample_threshold_seconds: float = 30.0
+    transcode_timeout_seconds: int = 7200
     default_source_dir: Path = Path("storage/inputs")
     default_segments_dir: Path = Path("storage/segments")
     default_output_dir: Path = Path("storage/outputs")
@@ -80,6 +91,8 @@ class PipelineConfig:
     ffprobe_binary: str = "ffprobe"
 
     # Paramètres d'encodage sous ressources limitées (1-2 vCPU, 1-2 Go RAM)
+    processing_device: str = "cpu"
+    gpu_encoder: str = "auto"
     ffmpeg_preset: str = "veryfast"
     video_crf: int = 23
     video_maxrate_kbps: int = 4000
@@ -104,6 +117,14 @@ class PipelineConfig:
             raise ValueError("log_max_bytes must be strictly positive")
         if self.log_backup_count < 0:
             raise ValueError("log_backup_count must be non-negative")
+        if self.health_check_mode.lower() not in _VALID_HEALTH_MODES:
+            raise ValueError(f"Unsupported health_check_mode: {self.health_check_mode!r}")
+        if self.health_sample_threshold_seconds <= 0:
+            raise ValueError("health_sample_threshold_seconds must be strictly positive")
+        if self.processing_device.lower() not in _VALID_DEVICES:
+            raise ValueError(f"Unsupported processing_device: {self.processing_device!r}")
+        if self.gpu_encoder.lower() not in _VALID_GPU_ENCODERS:
+            raise ValueError(f"Unsupported gpu_encoder: {self.gpu_encoder!r}")
         if not 0 <= self.video_crf <= 51:
             raise ValueError("video_crf must be between 0 and 51")
         if self.video_maxrate_kbps <= 0 or self.video_bufsize_kbps <= 0:

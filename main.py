@@ -18,7 +18,9 @@ from transcodage import (  # noqa: E402
     InspectionResult,
     LoggingConfigurator,
     MediaProfile,
+    NormalizationPipeline,
     NormalizationPlan,
+    NormalizationResult,
     PartSelection,
     PipelineConfig,
     SourceVideo,
@@ -51,6 +53,7 @@ class TranscodeCLI:
             "check": self._handle_check,
             "inspect": self._handle_inspect,
             "check-web": self._handle_check_web,
+            "normalize": self._handle_normalize,
         }
         return handlers[args.command](args)
 
@@ -71,7 +74,11 @@ class TranscodeCLI:
         return parent
 
     @staticmethod
-    def _add_segment_options(subparser: argparse.ArgumentParser) -> None:
+    def _add_segment_options(
+        subparser: argparse.ArgumentParser,
+        *,
+        include_cleanup: bool = True,
+    ) -> None:
         subparser.add_argument(
             "video",
             help="Nom du fichier dans storage/inputs/ ou chemin complet",
@@ -92,11 +99,12 @@ class TranscodeCLI:
             default=None,
             help="Nom personnalisé du dossier dans storage/segments/ (défaut: nom du fichier)",
         )
-        subparser.add_argument(
-            "--cleanup",
-            action="store_true",
-            help="Supprimer les segments temporaires après exécution",
-        )
+        if include_cleanup:
+            subparser.add_argument(
+                "--cleanup",
+                action="store_true",
+                help="Supprimer les segments temporaires après exécution",
+            )
 
     def _build_parser(self) -> argparse.ArgumentParser:
         logging_parent = self._build_logging_parent()
@@ -133,6 +141,11 @@ class TranscodeCLI:
             default=PipelineConfig().health_timeout_seconds,
             help="Timeout de vérification ffmpeg en secondes (défaut: 120)",
         )
+        check_parser.add_argument(
+            "--full",
+            action="store_true",
+            help="Forcer un décodage intégral 100%% (par défaut: sondage rapide début/milieu/fin si > 30s)",
+        )
 
         inspect_parser = subparsers.add_parser(
             "inspect",
@@ -165,6 +178,80 @@ class TranscodeCLI:
             help="Afficher la matrice de compatibilité au format JSON",
         )
 
+        normalize_parser = subparsers.add_parser(
+            "normalize",
+            parents=[logging_parent],
+            help="Normaliser une vidéo vers un MP4 ultra-optimisé pour le web",
+        )
+        self._add_segment_options(normalize_parser, include_cleanup=False)
+        normalize_parser.add_argument(
+            "-o",
+            "--output",
+            default=None,
+            help="Chemin du MP4 final (défaut: storage/outputs/<nom_du_fichier>.mp4)",
+        )
+        normalize_parser.add_argument(
+            "--lang",
+            default=None,
+            help="Langue audio à conserver en mono-piste (ex: fra, eng)",
+        )
+        normalize_parser.add_argument(
+            "--device",
+            choices=("cpu", "gpu", "auto"),
+            default=PipelineConfig().processing_device,
+            help="Périphérique d'encodage vidéo : cpu (libx264), gpu (NVENC/QSV/AMF), auto (défaut: cpu)",
+        )
+        normalize_parser.add_argument(
+            "--gpu-encoder",
+            choices=("auto", "h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"),
+            default=PipelineConfig().gpu_encoder,
+            help="Encodeur matériel GPU forcé si --device gpu/auto (défaut: auto)",
+        )
+        normalize_parser.add_argument(
+            "--split",
+            action="store_true",
+            help="Forcer le découpage en segments même sans --parts (par défaut: flux direct 1x disque)",
+        )
+        normalize_parser.add_argument(
+            "--preset",
+            default=PipelineConfig().ffmpeg_preset,
+            help="Preset libx264 (défaut: veryfast)",
+        )
+        normalize_parser.add_argument(
+            "--crf",
+            type=int,
+            default=PipelineConfig().video_crf,
+            help="Qualité CRF libx264 0..51 (défaut: 23)",
+        )
+        normalize_parser.add_argument(
+            "--threads",
+            type=int,
+            default=PipelineConfig().ffmpeg_threads,
+            help="Nombre max de threads FFmpeg (défaut: 2)",
+        )
+        normalize_parser.add_argument(
+            "--keep-segments",
+            action="store_true",
+            help="Conserver les segments temporaires dans storage/segments/ après traitement",
+        )
+        normalize_parser.add_argument(
+            "--full-health-check",
+            action="store_true",
+            help="Forcer un contrôle santé intégral 100%% avant/après (par défaut: sondage rapide si > 30s)",
+        )
+        normalize_parser.add_argument(
+            "--timeout",
+            type=int,
+            default=PipelineConfig().transcode_timeout_seconds,
+            help="Timeout max de traitement FFmpeg en secondes (défaut: 7200)",
+        )
+        normalize_parser.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            help="Afficher le résultat de normalisation au format JSON",
+        )
+
         return parser
 
     def _setup_logging(self, config: PipelineConfig) -> None:
@@ -192,11 +279,19 @@ class TranscodeCLI:
 
     @staticmethod
     def _parse_segment_config(args: argparse.Namespace) -> tuple[PipelineConfig, PartSelection | None]:
+        defaults = PipelineConfig()
         config = PipelineConfig(
             segment_minutes=args.minutes,
             log_level=args.log_level,
             log_to_file=not args.no_log_file,
             preferred_audio_lang=getattr(args, "lang", None),
+            processing_device=getattr(args, "device", defaults.processing_device),
+            gpu_encoder=getattr(args, "gpu_encoder", defaults.gpu_encoder),
+            ffmpeg_preset=getattr(args, "preset", defaults.ffmpeg_preset),
+            video_crf=getattr(args, "crf", defaults.video_crf),
+            ffmpeg_threads=getattr(args, "threads", defaults.ffmpeg_threads),
+            health_check_mode="full" if getattr(args, "full_health_check", False) else "sample",
+            transcode_timeout_seconds=getattr(args, "timeout", defaults.transcode_timeout_seconds),
         )
         part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
         return config, part_selection
@@ -368,6 +463,7 @@ class TranscodeCLI:
 
         config = PipelineConfig(
             health_timeout_seconds=args.timeout,
+            health_check_mode="full" if args.full else "sample",
             log_level=args.log_level,
             log_to_file=not args.no_log_file,
         )
@@ -463,6 +559,74 @@ class TranscodeCLI:
 
     def _handle_check_web(self, args: argparse.Namespace) -> int:
         return self._run_inspection_flow(args, evaluate_web=True)
+
+    @staticmethod
+    def _serialize_normalization(result: NormalizationResult) -> str:
+        payload = {
+            "source_path": str(result.source_path),
+            "output_path": str(result.output_path),
+            "action": result.action.value,
+            "input_size_bytes": result.input_size_bytes,
+            "output_size_bytes": result.output_size_bytes,
+            "compression_ratio_percent": result.compression_ratio_percent,
+            "elapsed_seconds": round(result.elapsed_seconds, 2),
+            "plan": asdict(result.plan),
+            "output_health": asdict(result.output_health),
+            "output_compatibility": {
+                "level": result.output_compatibility.compatibility_level.value,
+                "score_percent": result.output_compatibility.score_percent,
+                "required_passed": result.output_compatibility.required_passed,
+                "passed_count": result.output_compatibility.passed_count,
+                "warn_count": result.output_compatibility.warn_count,
+                "failed_count": result.output_compatibility.failed_count,
+            },
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+
+    def _handle_normalize(self, args: argparse.Namespace) -> int:
+        try:
+            config, part_selection = self._parse_segment_config(args)
+        except ValueError as exc:
+            print(f"Erreur de paramètre : {exc}", file=sys.stderr)
+            return 1
+
+        self._setup_logging(config)
+        input_path = self._resolve_input_path(args.video, config)
+        output_path = Path(args.output) if args.output is not None else None
+        runner = self._create_runner(config)
+        pipeline = NormalizationPipeline(config=config, runner=runner)
+
+        try:
+            result = pipeline.normalize(
+                input_path=input_path,
+                output_path=output_path,
+                parts=part_selection,
+                job_id=args.job_id,
+                cleanup=not args.keep_segments,
+                split=args.split,
+            )
+        except TranscodeError as exc:
+            print(f"Erreur : {exc}", file=sys.stderr)
+            return 1
+
+        if args.as_json:
+            print(self._serialize_normalization(result))
+        else:
+            print(f"Normalisation terminée : {result.output_path}")
+            print(f"  Source : {result.source_path}")
+            print(f"  Décision appliquée : {result.action.value.upper()}")
+            print(
+                f"  Taille : {result.input_size_bytes} -> {result.output_size_bytes} octets "
+                f"(gain {result.compression_ratio_percent:.1f}%)"
+            )
+            print(f"  Durée traitement : {result.elapsed_seconds:.2f}s")
+            self._print_health_report("Sortie", result.output_health)
+            print(
+                f"  [Compatibilité finale] {result.output_compatibility.compatibility_level.value.upper()} "
+                f"| score={result.output_compatibility.score_percent:.1f}%"
+            )
+
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:

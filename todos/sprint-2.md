@@ -68,7 +68,7 @@
 
 ## 2-4. Intégration CLI (`main.py`) & Documentation (`run.md`)
 
-- [ ] **Ajouter les commandes CLI dans `main.py`**
-  - [ ] `python main.py check-web <video>` (affiche la matrice de compatibilité avec cases `PASS`/`WARN`/`FAIL`, niveau de succès et décision recommandée, avec option `--json`).
-  - [ ] `python main.py normalize <video>` (exécute le pipeline complet : split → santé → extraction → matrice → décision → traitement vers `storage/outputs/<nom>.mp4`, avec `--lang`, `--output`).
-- [ ] **Mettre à jour `run.md` & `README.md`** avec le dossier `storage/outputs/` et les nouvelles commandes.
+- [x] **Ajouter les commandes CLI dans `main.py`**
+  - [x] `python main.py check-web <video>` (affiche la matrice de compatibilité avec cases `PASS`/`WARN`/`FAIL`, niveau de succès et décision recommandée, avec option `--json`).
+  - [x] `python main.py normalize <video>` (exécute le pipeline complet : split → santé → extraction → matrice → décision → traitement vers `storage/outputs/<nom>.mp4`, avec `--lang`, `--output`).
+- [x] **Mettre à jour `run.md` & `README.md`** avec le dossier `storage/outputs/` et les nouvelles commandes.

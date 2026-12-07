@@ -6,14 +6,12 @@ import shutil
 import time
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.decision import (
-    NormalizationAction,
-    NormalizationResult,
-)
+from transcodage.domain.decision import NormalizationResult
 from transcodage.domain.exceptions import CorruptedMediaError, TranscodeError
 from transcodage.domain.models import PartSelection
 from transcodage.domain.video import BaseVideo, SourceVideo
 from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
+from transcodage.infrastructure.progress import LogProgressReporter
 from transcodage.infrastructure.runner import CommandRunner
 from transcodage.infrastructure.workspace import Workspace
 
@@ -21,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class NormalizationPipeline:
-    """Orchestre le flux complet : découpage, analyse, décision, traitement et assemblage MP4."""
+    """Orchestre la normalisation MP4 Web en flux direct (Option A) ou segmenté."""
 
     def __init__(self, config: PipelineConfig, runner: CommandRunner) -> None:
         self._config = config
@@ -54,32 +52,76 @@ class NormalizationPipeline:
         parts: PartSelection | None = None,
         job_id: str | None = None,
         cleanup: bool = True,
+        split: bool = False,
     ) -> NormalizationResult:
-        """Normalise une vidéo (mono ou multi-segments) vers un MP4 Web optimisé."""
+        """Normalise une vidéo en flux direct (défaut) ou en mode segmenté (--parts / --split)."""
         started_at = time.monotonic()
-        target_output = Path(output_path) if output_path is not None else self.default_output_path_for(input_path)
-        workspace = Workspace.for_video(self._config, input_path, job_id=job_id)
+        target_output = (
+            Path(output_path)
+            if output_path is not None
+            else self.default_output_path_for(input_path)
+        )
         source = SourceVideo(path=input_path, config=self._config, runner=self._runner)
 
+        use_split = split or (parts is not None)
         logger.info(
-            "Starting normalization pipeline for '%s' -> '%s' (parts=%s, cleanup=%s)",
+            "Starting normalization pipeline for '%s' -> '%s' "
+            "(mode=%s, device=%s, parts=%s, cleanup=%s)",
             source.path,
             target_output,
+            "segmented" if use_split else "direct-stream",
+            self._config.processing_device,
             parts.raw_spec if parts is not None else None,
             cleanup,
         )
 
+        # Option A : sans --parts ni --split, aucun découpage intermédiaire (1x disque)
+        if not use_split:
+            return source.normalize(output_path=target_output, apply_faststart=True)
+
+        workspace = Workspace.for_video(self._config, input_path, job_id=job_id)
         try:
             segments = source.split(workspace, parts=parts)
             if len(segments) == 1:
-                return segments[0].normalize(output_path=target_output)
+                result = segments[0].normalize(
+                    output_path=target_output,
+                    apply_faststart=True,
+                )
+                if segments[0].is_temporary and cleanup:
+                    segments[0].path.unlink(missing_ok=True)
+                return result
 
             workspace.prepare()
             segment_outputs: list[Path] = []
             last_plan = None
-            for segment in segments:
+            resolved_encoder: str | None = None
+            total_segments = len(segments)
+            total_duration = sum(seg.duration_seconds for seg in segments)
+
+            for idx, segment in enumerate(segments):
+                seg_health = segment.check_health()
+                seg_profile = segment.extract_profile() if seg_health.is_healthy else None
+                seg_plan = segment.plan_normalization(health=seg_health, profile=seg_profile)
+
+                if seg_plan.requires_video_encode and resolved_encoder is None:
+                    resolved_encoder = FFmpegCommandBuilder(self._config).resolve_video_encoder(
+                        self._runner
+                    )
+
                 seg_out = workspace.path_for(f"norm_{segment.index:04d}.mp4")
-                seg_result = segment.normalize(output_path=seg_out)
+                # Pas de +faststart sur les segments intermédiaires : appliqué une seule fois à la fin
+                seg_result = segment.normalize(
+                    output_path=seg_out,
+                    plan=seg_plan,
+                    profile=seg_profile,
+                    progress_label=f"Segment {idx + 1}/{total_segments}",
+                    video_encoder=resolved_encoder,
+                    apply_faststart=False,
+                )
+                if segment.is_temporary and cleanup:
+                    segment.path.unlink(missing_ok=True)
+                    logger.debug("Released temporary source segment: %s", segment.path)
+
                 segment_outputs.append(seg_result.output_path)
                 last_plan = seg_result.plan
 
@@ -96,10 +138,22 @@ class NormalizationPipeline:
                     concat_list_path=concat_file,
                     output_path=temp_final,
                 )
-                concat_res = self._runner.run_ffmpeg(
-                    concat_args,
-                    timeout_seconds=self._config.transcode_timeout_seconds,
+                concat_reporter = LogProgressReporter(
+                    total_duration_seconds=total_duration,
+                    label="Assemblage MP4",
                 )
+                run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
+                if callable(run_with_progress):
+                    concat_res = run_with_progress(
+                        concat_args,
+                        timeout_seconds=self._config.transcode_timeout_seconds,
+                        on_progress=concat_reporter.on_progress,
+                    )
+                else:
+                    concat_res = self._runner.run_ffmpeg(
+                        concat_args,
+                        timeout_seconds=self._config.transcode_timeout_seconds,
+                    )
                 if concat_res.returncode != 0:
                     details = concat_res.stderr.strip() or f"exit code {concat_res.returncode}"
                     raise TranscodeError(f"Segment concatenation failed: {details}")

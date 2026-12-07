@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -16,7 +17,12 @@ if str(_ROOT_DIR / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT_DIR / "src"))
 
 from main import TranscodeCLI  # noqa: E402
-from transcodage import CommandResult, InspectionPipeline, PipelineConfig  # noqa: E402
+from transcodage import (  # noqa: E402
+    CommandResult,
+    InspectionPipeline,
+    PipelineConfig,
+    SubprocessMediaRunner,
+)
 
 
 class FakeCLIRunner:
@@ -218,6 +224,84 @@ class TranscodeCLITests(unittest.TestCase):
         decision = parsed["segments"][0]["decision"]
         self.assertEqual(decision["action"], "transcode_video")
         self.assertEqual(decision["selected_audio_language"], "fra")
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "ffmpeg and ffprobe are required for CLI normalize test",
+    )
+    def test_cli_normalize_end_to_end_human_and_json(self) -> None:
+        runner = SubprocessMediaRunner()
+        src_mkv = self.root / "input_cli.mkv"
+        gen = runner.run_ffmpeg(
+            [
+                "-hide_banner",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=1:size=320x240:rate=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                "-metadata:s:a:0",
+                "language=fra",
+                str(src_mkv),
+            ],
+            timeout_seconds=30,
+        )
+        self.assertEqual(gen.returncode, 0, msg=gen.stderr)
+
+        out_mp4 = self.root / "out_cli.mp4"
+        cli = TranscodeCLI(configure_logging=False)
+
+        stdout_human = io.StringIO()
+        with redirect_stdout(stdout_human):
+            code = cli.run(
+                [
+                    "normalize",
+                    str(src_mkv),
+                    "--output",
+                    str(out_mp4),
+                    "--lang",
+                    "fra",
+                    "--preset",
+                    "ultrafast",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertTrue(out_mp4.is_file())
+        self.assertIn("Normalisation terminée", stdout_human.getvalue())
+        self.assertIn("[Compatibilité finale] FULL", stdout_human.getvalue())
+
+        out_json_mp4 = self.root / "out_cli_json.mp4"
+        stdout_json = io.StringIO()
+        with redirect_stdout(stdout_json):
+            code_json = cli.run(
+                [
+                    "normalize",
+                    str(src_mkv),
+                    "--output",
+                    str(out_json_mp4),
+                    "--lang",
+                    "fra",
+                    "--preset",
+                    "ultrafast",
+                    "--json",
+                ]
+            )
+        self.assertEqual(code_json, 0)
+        parsed = json.loads(stdout_json.getvalue())
+        self.assertEqual(parsed["output_compatibility"]["level"], "full")
+        self.assertEqual(parsed["plan"]["selected_audio_language"], "fra")
 
 
 if __name__ == "__main__":
