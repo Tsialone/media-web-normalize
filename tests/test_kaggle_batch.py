@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import configparser
 import json
 import sys
 import tempfile
@@ -18,6 +20,7 @@ from scripts.kaggle_batch import (
     DriveVideoEntry,
     KaggleDriveBatchRunner,
     default_batch_log_path,
+    normalize_rclone_conf_text,
     parse_batch_log,
     resolve_rclone_config,
 )
@@ -143,6 +146,25 @@ class KaggleBatchTests(unittest.TestCase):
         )
         self.assertTrue(resolved.is_file())
         self.assertIn("[gdrive]", resolved.read_text(encoding="utf-8"))
+
+    def test_normalize_rclone_conf_repairs_flattened_single_line_and_base64(self) -> None:
+        flattened = (
+            '[gdrive_jellyfin] type = drive client_id = dummy-id '
+            'client_secret = dummy-secret scope = drive '
+            'token = {"access_token":"tok123","token_type":"Bearer","expires_in":3599} '
+            'team_drive ='
+        )
+        repaired = normalize_rclone_conf_text(flattened)
+        parser = configparser.ConfigParser()
+        parser.read_string(repaired)
+        self.assertIn("gdrive_jellyfin", parser.sections())
+        self.assertEqual(parser["gdrive_jellyfin"]["type"], "drive")
+        self.assertEqual(parser["gdrive_jellyfin"]["client_id"], "dummy-id")
+        self.assertIn('"access_token":"tok123"', parser["gdrive_jellyfin"]["token"])
+        self.assertEqual(parser["gdrive_jellyfin"]["team_drive"], "")
+
+        encoded = base64.b64encode(repaired.encode("utf-8")).decode("ascii")
+        self.assertEqual(normalize_rclone_conf_text(encoded), repaired)
 
     def test_resolve_rclone_config_missing_explicit_raises(self) -> None:
         with self.assertRaises(BatchRunnerError):

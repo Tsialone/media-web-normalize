@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import json
 import os
 import re
@@ -226,6 +228,92 @@ def _read_kaggle_secret(secret_name: str) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _unflatten_ini_text(text: str) -> str:
+    """Restaure les retours à la ligne d'un rclone.conf aplati sur 1 ligne (ex: Kaggle Secrets)."""
+    out: list[str] = []
+    brace_depth = 0
+    in_quotes = False
+    escaped = False
+    i = 0
+    n = len(text)
+    key_pattern = re.compile(r"[A-Za-z0-9_]+\s*=")
+    section_pattern = re.compile(r"\[[^\]\r\n]+\]")
+
+    while i < n:
+        ch = text[i]
+        if brace_depth > 0:
+            out.append(ch)
+            if in_quotes:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_quotes = False
+            else:
+                if ch == '"':
+                    in_quotes = True
+                elif ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    brace_depth -= 1
+            i += 1
+            continue
+
+        if ch == "{":
+            brace_depth += 1
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "[":
+            sec_match = section_pattern.match(text, i)
+            if sec_match is not None:
+                if out and out[-1] != "\n":
+                    out.append("\n")
+                out.append(sec_match.group(0))
+                out.append("\n")
+                i = sec_match.end()
+                while i < n and text[i] == " ":
+                    i += 1
+                continue
+
+        if ch.isspace():
+            j = i
+            while j < n and text[j].isspace():
+                j += 1
+            if j < n and (text[j] == "[" or key_pattern.match(text, j) is not None):
+                if out and out[-1] != "\n":
+                    out.append("\n")
+                i = j
+                continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out).strip()
+
+
+def normalize_rclone_conf_text(raw_conf: str) -> str:
+    """Accepte rclone.conf brut, Base64, échappé (\\n) ou aplati sur une seule ligne."""
+    text = raw_conf.strip()
+    if "[" not in text:
+        try:
+            decoded = base64.b64decode(text, validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            decoded = ""
+        if "[" in decoded:
+            text = decoded.strip()
+
+    if "\n" not in text and "\\n" in text:
+        text = text.replace("\\n", "\n").strip()
+
+    if "\n" not in text:
+        text = _unflatten_ini_text(text)
+
+    return text + "\n"
+
+
 def resolve_rclone_config(
     explicit_path: Path | None,
     work_dir: Path,
@@ -249,7 +337,7 @@ def resolve_rclone_config(
     if raw_conf:
         target = work_dir / "rclone.conf"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(raw_conf.strip() + "\n", encoding="utf-8")
+        target.write_text(normalize_rclone_conf_text(raw_conf), encoding="utf-8")
         try:
             target.chmod(0o600)
         except OSError:
