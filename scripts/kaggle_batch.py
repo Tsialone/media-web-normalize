@@ -125,7 +125,8 @@ class BatchConfig:
     threads: int = 4
     preset: str = "veryfast"
     crf: int = 23
-    timeout_seconds: int = 7200
+    timeout_seconds: int = 14400
+    max_duration_seconds: int = 18000
     max_file_size_bytes: int = _DEFAULT_MAX_SIZE_BYTES
     max_session_seconds: float = 11.0 * 3600.0
     drive_chunk_size: str = "64M"
@@ -145,6 +146,8 @@ class BatchConfig:
             raise ValueError("crf must be between 0 and 51")
         if self.timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be strictly positive")
+        if self.max_duration_seconds <= 0:
+            raise ValueError("max_duration_seconds must be strictly positive")
         if self.max_file_size_bytes <= 0:
             raise ValueError("max_file_size_bytes must be strictly positive")
         if self.max_session_seconds <= 0:
@@ -671,6 +674,8 @@ class KaggleDriveBatchRunner:
             str(self._config.crf),
             "--timeout",
             str(self._config.timeout_seconds),
+            "--max-duration",
+            str(self._config.max_duration_seconds),
             "--no-log-file",
             "--json",
         ]
@@ -837,7 +842,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--threads", type=int, default=4, help="Threads FFmpeg (défaut: 4)")
     parser.add_argument("--preset", default="veryfast", help="Preset libx264 (défaut: veryfast)")
     parser.add_argument("--crf", type=int, default=23, help="Qualité CRF (défaut: 23)")
-    parser.add_argument("--timeout", type=int, default=7200, help="Timeout CLI par vidéo (s)")
+    parser.add_argument("--timeout", type=int, default=14400, help="Timeout CLI par vidéo en s (défaut: 14400)")
+    parser.add_argument(
+        "--max-duration",
+        type=int,
+        default=18000,
+        help="Durée vidéo max acceptée en s (défaut: 18000 = 5h)",
+    )
     parser.add_argument("--max-size-gb", type=float, default=8.0, help="Taille max source en Gio")
     parser.add_argument("--max-hours", type=float, default=11.0, help="Arrêt préventif session (h)")
     parser.add_argument("--drive-chunk-size", default="64M", help="Chunk Drive rclone (défaut: 64M)")
@@ -871,6 +882,7 @@ def main(argv: list[str] | None = None) -> int:
         preset=args.preset,
         crf=args.crf,
         timeout_seconds=args.timeout,
+        max_duration_seconds=args.max_duration,
         max_file_size_bytes=int(args.max_size_gb * 1024 * 1024 * 1024),
         max_session_seconds=args.max_hours * 3600.0,
         drive_chunk_size=args.drive_chunk_size,

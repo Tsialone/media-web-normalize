@@ -107,6 +107,12 @@ class TranscodeCLI:
             default=None,
             help="Nom personnalisé du dossier dans storage/segments/ (défaut: nom du fichier)",
         )
+        subparser.add_argument(
+            "--max-duration",
+            type=int,
+            default=None,
+            help="Durée vidéo maximale acceptée en secondes (défaut: 7200)",
+        )
         if include_cleanup:
             subparser.add_argument(
                 "--cleanup",
@@ -330,19 +336,20 @@ class TranscodeCLI:
 
     @staticmethod
     def _parse_segment_config(args: argparse.Namespace) -> tuple[PipelineConfig, PartSelection | None]:
-        defaults = PipelineConfig()
-        config = PipelineConfig(
+        env_defaults = PipelineConfig.from_env()
+        config = PipelineConfig.from_env(
             segment_minutes=args.minutes,
+            max_duration_seconds=args.max_duration,
             log_level=args.log_level,
             log_to_file=not args.no_log_file,
             preferred_audio_lang=getattr(args, "lang", None),
-            processing_device=getattr(args, "device", defaults.processing_device),
-            gpu_encoder=getattr(args, "gpu_encoder", defaults.gpu_encoder),
-            ffmpeg_preset=getattr(args, "preset", defaults.ffmpeg_preset),
-            video_crf=getattr(args, "crf", defaults.video_crf),
-            ffmpeg_threads=getattr(args, "threads", defaults.ffmpeg_threads),
+            processing_device=getattr(args, "device", env_defaults.processing_device),
+            gpu_encoder=getattr(args, "gpu_encoder", env_defaults.gpu_encoder),
+            ffmpeg_preset=getattr(args, "preset", env_defaults.ffmpeg_preset),
+            video_crf=getattr(args, "crf", env_defaults.video_crf),
+            ffmpeg_threads=getattr(args, "threads", env_defaults.ffmpeg_threads),
             health_check_mode="full" if getattr(args, "full_health_check", False) else "sample",
-            transcode_timeout_seconds=getattr(args, "timeout", defaults.transcode_timeout_seconds),
+            transcode_timeout_seconds=getattr(args, "timeout", env_defaults.transcode_timeout_seconds),
         )
         part_selection = PartSelection.parse(args.parts) if args.parts is not None else None
         return config, part_selection

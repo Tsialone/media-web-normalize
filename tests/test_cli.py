@@ -374,6 +374,55 @@ class TranscodeCLITests(unittest.TestCase):
         self.assertEqual(cfg.job_retention_hours, 48)
         self.assertEqual(cfg.default_output_dir, self.root / "custom_storage" / "outputs")
 
+    def test_cli_check_web_accepts_long_video_with_max_duration(self) -> None:
+        long_mkv = self.root / "long_movie.mkv"
+        long_mkv.write_bytes(b"fake-mkv")
+        probe_payload = CommandResult(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "format": {
+                        "format_name": "matroska,webm",
+                        "duration": "9300.0",
+                        "size": "3000000000",
+                    },
+                    "streams": [
+                        {
+                            "index": 0,
+                            "codec_type": "video",
+                            "codec_name": "hevc",
+                            "width": 1920,
+                            "height": 1080,
+                            "pix_fmt": "yuv420p",
+                            "r_frame_rate": "24/1",
+                            "avg_frame_rate": "24/1",
+                        }
+                    ],
+                }
+            ),
+            stderr="",
+        )
+        cli = TranscodeCLI(
+            runner=FakeCLIRunner({str(long_mkv): probe_payload}),
+            configure_logging=False,
+        )
+
+        # Défaut 7200s -> rejeté (exit code 1)
+        out_default = io.StringIO()
+        with redirect_stdout(out_default):
+            code_default = cli.run(["check-web", str(long_mkv), "--minutes", "200", "--json"])
+        self.assertEqual(code_default, 1)
+
+        # Avec --max-duration 18000 -> accepté pour transcodage
+        out_long = io.StringIO()
+        with redirect_stdout(out_long):
+            code_long = cli.run(
+                ["check-web", str(long_mkv), "--minutes", "200", "--max-duration", "18000", "--json"]
+            )
+        self.assertEqual(code_long, 0)
+        parsed_long = json.loads(out_long.getvalue())
+        self.assertEqual(parsed_long["segments"][0]["decision"]["action"], "transcode_video")
+
 
 if __name__ == "__main__":
     unittest.main()

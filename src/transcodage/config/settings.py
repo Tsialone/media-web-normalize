@@ -229,6 +229,8 @@ class PipelineConfig:
             "TRANSCODAGE_JOB_RETENTION_HOURS": "job_retention_hours",
             "TRANSCODAGE_FILE_RETENTION_HOURS": "file_retention_hours",
             "TRANSCODAGE_MAX_FILE_SIZE_MB": "max_file_size_mb",
+            "TRANSCODAGE_MAX_DURATION_SECONDS": "max_duration_seconds",
+            "TRANSCODAGE_TRANSCODE_TIMEOUT_SECONDS": "transcode_timeout_seconds",
             "TRANSCODAGE_FFMPEG_THREADS": "ffmpeg_threads",
         }
         for env_name, attr_name in int_env_map.items():

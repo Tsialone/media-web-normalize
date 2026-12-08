@@ -219,6 +219,10 @@ class KaggleBatchTests(unittest.TestCase):
             self.assertEqual(call[call.index("--lang") + 1], "fra")
             self.assertIn("--threads", call)
             self.assertEqual(call[call.index("--threads") + 1], "4")
+            self.assertIn("--max-duration", call)
+            self.assertEqual(call[call.index("--max-duration") + 1], "18000")
+            self.assertIn("--timeout", call)
+            self.assertEqual(call[call.index("--timeout") + 1], "14400")
             self.assertIn("--no-log-file", call)
 
         # Aucun fichier temporaire restant dans in/ et out/, et aucun delete sur Drive
