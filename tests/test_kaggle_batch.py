@@ -101,6 +101,33 @@ class KaggleBatchTests(unittest.TestCase):
         log_path = default_batch_log_path("Mes/Videos 2026")
         self.assertEqual(log_path.parent, _ROOT_DIR / "scripts")
         self.assertEqual(log_path.name, ".log_Mes_Videos_2026")
+        self.assertEqual(default_batch_log_path("./autre/animations").name, ".log_autre_animations")
+
+    def test_missing_section_error_includes_available_remotes_hint(self) -> None:
+        def fake_exec(cmd: Sequence[str]) -> CommandOutput:
+            cmd_list = list(cmd)
+            if cmd_list[3] == "lsd":
+                return CommandOutput(
+                    returncode=1,
+                    stderr="CRITICAL: didn't find section in config file (\"gdrive\")",
+                )
+            if cmd_list[3] == "listremotes":
+                return CommandOutput(returncode=0, stdout="mon_drive:\n")
+            return CommandOutput(returncode=0)
+
+        config = BatchConfig(
+            remote="gdrive",
+            source_dir="./autre/animations",
+            upload_dir="out_anim",
+            work_dir=self.work_dir,
+            log_file=self.log_file,
+            rclone_conf=self.conf_file,
+        )
+        runner = KaggleDriveBatchRunner(config, executor=fake_exec, log_fn=lambda _: None)
+        with self.assertRaises(BatchRunnerError) as ctx:
+            runner.connect()
+        self.assertIn("mon_drive", str(ctx.exception))
+        self.assertIn("gdrive:autre/animations", str(ctx.exception))
 
     def test_output_rel_path_avoids_extension_collisions(self) -> None:
         mkv = DriveVideoEntry(rel_path="sub/film.mkv", size_bytes=1024)

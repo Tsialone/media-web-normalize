@@ -62,9 +62,18 @@ def default_work_dir() -> Path:
     return Path(tempfile.gettempdir()) / "transcodage_batch"
 
 
+def _normalize_remote_dir(raw_dir: str) -> str:
+    """Nettoie un chemin dossier rclone (supprime ./, \\ et / superflus)."""
+    normalized = raw_dir.strip().replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.strip("/")
+    return "" if normalized == "." else normalized
+
+
 def default_batch_log_path(source_dir: str) -> Path:
     """Retourne scripts/.log_<nom_dossier_download> assaini pour suivre [success] et [error]."""
-    cleaned = source_dir.strip().strip("/\\")
+    cleaned = _normalize_remote_dir(source_dir)
     sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", cleaned).strip("_") or "root"
     return _SCRIPTS_DIR / f".log_{sanitized}"
 
@@ -199,8 +208,8 @@ def _default_executor(cmd: Sequence[str]) -> CommandOutput:
 def _join_remote_path(remote: str, base_dir: str, rel_path: str = "") -> str:
     """Construit une cible rclone propre (ex: gdrive:source/sub/video.mkv)."""
     clean_remote = remote.rstrip(":")
-    parts = [p.strip("/") for p in (base_dir, rel_path) if p and p.strip("/")]
-    joined = "/".join(parts)
+    parts = [_normalize_remote_dir(p) for p in (base_dir, rel_path)]
+    joined = "/".join(p for p in parts if p)
     return f"{clean_remote}:{joined}"
 
 
@@ -335,6 +344,19 @@ class KaggleDriveBatchRunner:
         result = self._executor([*self._rclone_base_args(), *args])
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or f"code {result.returncode}"
+            if "didn't find section in config file" in detail:
+                remotes_res = self._executor([*self._rclone_base_args(), "listremotes"])
+                remotes = [
+                    r.strip().rstrip(":")
+                    for r in remotes_res.stdout.splitlines()
+                    if r.strip()
+                ]
+                hint = (
+                    f"Remotes disponibles dans rclone.conf : {remotes}"
+                    if remotes
+                    else "Aucun remote détecté dans rclone.conf (vérifiez le contenu/retours à la ligne du secret)."
+                )
+                detail = f"{detail} | {hint}"
             raise BatchRunnerError(f"{context} : {detail}")
         return result
 
