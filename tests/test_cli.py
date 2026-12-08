@@ -4,11 +4,14 @@ from collections.abc import Sequence
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 _ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(_ROOT_DIR) not in sys.path:
@@ -302,6 +305,74 @@ class TranscodeCLITests(unittest.TestCase):
         parsed = json.loads(stdout_json.getvalue())
         self.assertEqual(parsed["output_compatibility"]["level"], "full")
         self.assertEqual(parsed["plan"]["selected_audio_language"], "fra")
+
+    def test_cli_migrate_creates_tables_and_serve_uses_env_config(self) -> None:
+        db_file = self.root / "cli_migrate.db"
+        db_url = f"sqlite:///{db_file.as_posix()}"
+        cli = TranscodeCLI(configure_logging=False)
+
+        stdout_mig = io.StringIO()
+        with redirect_stdout(stdout_mig):
+            code = cli.run(["migrate", "--database-url", db_url, "--no-log-file"])
+        self.assertEqual(code, 0)
+        self.assertTrue(db_file.is_file())
+        self.assertIn("Migrations Alembic appliquées", stdout_mig.getvalue())
+
+        con = sqlite3.connect(db_file)
+        try:
+            tables = {
+                row[0]
+                for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+        finally:
+            con.close()
+        self.assertEqual(tables, {"alembic_version", "file_specifications", "files", "jobs", "users"})
+
+        captured: list[tuple[PipelineConfig, str, int, bool]] = []
+        serve_cli = TranscodeCLI(
+            configure_logging=False,
+            server_runner=lambda cfg, host, port, reload_flag: captured.append(
+                (cfg, host, port, reload_flag)
+            ),
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "TRANSCODAGE_STORAGE_DIR": str(self.root / "custom_storage"),
+                "TRANSCODAGE_JWT_SECRET_KEY": "cli-env-secret",
+                "TRANSCODAGE_FFMPEG_PRESET": "faster",
+                "TRANSCODAGE_JOB_RETENTION_HOURS": "48",
+            },
+            clear=False,
+        ):
+            bad_port_code = serve_cli.run(["serve", "--port", "99999", "--no-log-file"])
+            self.assertEqual(bad_port_code, 1)
+
+            serve_code = serve_cli.run(
+                [
+                    "serve",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "8088",
+                    "--database-url",
+                    db_url,
+                    "--no-log-file",
+                ]
+            )
+        self.assertEqual(serve_code, 0)
+        self.assertEqual(len(captured), 1)
+        cfg, host, port, reload_flag = captured[0]
+        self.assertEqual(host, "127.0.0.1")
+        self.assertEqual(port, 8088)
+        self.assertFalse(reload_flag)
+        self.assertEqual(cfg.database_url, db_url)
+        self.assertEqual(cfg.jwt_secret_key, "cli-env-secret")
+        self.assertEqual(cfg.ffmpeg_preset, "faster")
+        self.assertEqual(cfg.job_retention_hours, 48)
+        self.assertEqual(cfg.default_output_dir, self.root / "custom_storage" / "outputs")
 
 
 if __name__ == "__main__":

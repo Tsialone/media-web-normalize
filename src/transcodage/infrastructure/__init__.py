@@ -1,15 +1,24 @@
-"""Composants d'infrastructure (outils système et gestion disque)."""
+"""Adaptateurs d'infrastructure découpés par responsabilité technique."""
 
-from transcodage.infrastructure.auth import PasswordHasher, TokenService
-from transcodage.infrastructure.database import DatabaseManager
-from transcodage.infrastructure.ffmpeg_builder import FFmpegCommandBuilder
-from transcodage.infrastructure.job_store import SQLAlchemyJobRepository
-from transcodage.infrastructure.logging import LoggingConfigurator
-from transcodage.infrastructure.progress import FFmpegProgress, LogProgressReporter
-from transcodage.infrastructure.runner import CommandResult, CommandRunner, SubprocessMediaRunner
+from transcodage.infrastructure.media import (
+    CommandResult,
+    CommandRunner,
+    FFmpegCommandBuilder,
+    FFmpegProgress,
+    LogProgressReporter,
+    SubprocessMediaRunner,
+    Workspace,
+)
+from transcodage.infrastructure.observability import LoggingConfigurator
+from transcodage.infrastructure.persistence import (
+    DatabaseManager,
+    SQLAlchemyFileRepository,
+    SQLAlchemyFileSpecificationsRepository,
+    SQLAlchemyJobRepository,
+    SQLAlchemyUserRepository,
+)
+from transcodage.infrastructure.security import PasswordHasher, TokenService
 from transcodage.infrastructure.storage import LocalStorageBackend, StorageBackend
-from transcodage.infrastructure.user_store import SQLAlchemyUserRepository
-from transcodage.infrastructure.workspace import Workspace
 
 __all__ = [
     "CommandResult",
@@ -21,6 +30,8 @@ __all__ = [
     "LogProgressReporter",
     "LoggingConfigurator",
     "PasswordHasher",
+    "SQLAlchemyFileRepository",
+    "SQLAlchemyFileSpecificationsRepository",
     "SQLAlchemyJobRepository",
     "SQLAlchemyUserRepository",
     "StorageBackend",
