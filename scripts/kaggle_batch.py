@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -191,19 +192,52 @@ class BatchSummary:
     stopped_for_disk_space: bool = False
 
 
-def _default_executor(cmd: Sequence[str]) -> CommandOutput:
-    completed = subprocess.run(
+def _default_executor(
+    cmd: Sequence[str],
+    *,
+    stream_stderr: bool = True,
+    stderr_writer: Callable[[str], None] | None = None,
+) -> CommandOutput:
+    """Exécute un sous-processus en streamant stderr en direct (sans bloquer stdout)."""
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    proc = subprocess.Popen(
         list(cmd),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        check=False,
+        bufsize=1,
+        env=env,
     )
+    stdout_chunks: list[str] = []
+    stderr_chunks: list[str] = []
+    writer = stderr_writer or (lambda line: print(line, file=sys.stderr, end="", flush=True))
+
+    with proc:
+        def _drain_stdout() -> None:
+            assert proc.stdout is not None
+            stdout_chunks.append(proc.stdout.read())
+
+        def _drain_stderr() -> None:
+            assert proc.stderr is not None
+            for line in proc.stderr:
+                stderr_chunks.append(line)
+                if stream_stderr:
+                    writer(line)
+
+        t_out = threading.Thread(target=_drain_stdout, daemon=True)
+        t_err = threading.Thread(target=_drain_stderr, daemon=True)
+        t_out.start()
+        t_err.start()
+        returncode = proc.wait()
+        t_out.join()
+        t_err.join()
+
     return CommandOutput(
-        returncode=completed.returncode,
-        stdout=completed.stdout,
-        stderr=completed.stderr,
+        returncode=returncode,
+        stdout="".join(stdout_chunks),
+        stderr="".join(stderr_chunks),
     )
 
 
@@ -393,14 +427,14 @@ class KaggleDriveBatchRunner:
         clock: Callable[[], float] = time.monotonic,
         disk_free_fn: Callable[[Path], int] | None = None,
         secret_reader: Callable[[str], str | None] = _read_kaggle_secret,
-        log_fn: Callable[[str], None] = print,
+        log_fn: Callable[[str], None] | None = None,
     ) -> None:
         self._config = config
         self._executor = executor
         self._clock = clock
         self._disk_free_fn = disk_free_fn or (lambda p: shutil.disk_usage(p).free)
         self._secret_reader = secret_reader
-        self._log = log_fn
+        self._log = log_fn or (lambda msg: print(msg, flush=True))
         self._work_dir = config.resolved_work_dir
         self._in_dir = self._work_dir / "in"
         self._out_dir = self._work_dir / "out"
@@ -426,12 +460,20 @@ class KaggleDriveBatchRunner:
             str(self._config.retries),
             "--low-level-retries",
             "10",
+            "--stats",
+            "15s",
+            "--stats-one-line",
+            "--stats-log-level",
+            "NOTICE",
         ]
 
     def _run_rclone_checked(self, args: Sequence[str], context: str) -> CommandOutput:
         result = self._executor([*self._rclone_base_args(), *args])
         if result.returncode != 0:
-            detail = result.stderr.strip() or result.stdout.strip() or f"code {result.returncode}"
+            code_hint = (
+                f"signal {-result.returncode}" if result.returncode < 0 else f"code {result.returncode}"
+            )
+            detail = result.stderr.strip() or result.stdout.strip() or code_hint
             if "didn't find section in config file" in detail:
                 remotes_res = self._executor([*self._rclone_base_args(), "listremotes"])
                 remotes = [
@@ -699,6 +741,11 @@ class KaggleDriveBatchRunner:
                 continue
             queue.append(entry)
 
+        free_gib = self._disk_free_fn(self._work_dir) / (1024**3)
+        self._log(
+            f"[Config] work_dir={self._work_dir} | log_file={self._log_file} "
+            f"| free={free_gib:.1f} Gio | device={self._config.device} | lang={self._config.lang}"
+        )
         self._log(
             f"[Inventaire] {summary.total_found} vidéo(s) | à traiter={len(queue)} "
             f"| déjà faites={summary.skipped_existing} | ignorées_échec={summary.skipped_failed} "
@@ -723,16 +770,25 @@ class KaggleDriveBatchRunner:
 
             local_in = _safe_local_path(self._in_dir, entry.rel_path)
             local_out = _safe_local_path(self._out_dir, entry.output_rel_path)
-            self._log(f"[{idx}/{len(queue)}] Traitement : {entry.rel_path}")
+            size_mib = entry.size_bytes / (1024**2)
+            self._log(f"[{idx}/{len(queue)}] Traitement : {entry.rel_path} ({size_mib:.1f} Mio)")
 
             try:
+                self._log(f"  [{idx}/{len(queue)}] [1/3 Download] rclone -> {local_in}")
                 self.download_video(entry, local_in)
+                self._log(f"  [{idx}/{len(queue)}] [2/3 Normalize] main.py -> {local_out}")
                 cli_res = self.run_cli_normalize(local_in, local_out)
                 if cli_res.returncode != 0:
-                    err_detail = cli_res.stderr.strip() or cli_res.stdout.strip() or "CLI error"
-                    raise BatchRunnerError(f"CLI normalize échouée : {err_detail}")
+                    code_hint = (
+                        f"tué par signal {-cli_res.returncode}"
+                        if cli_res.returncode < 0
+                        else f"code {cli_res.returncode}"
+                    )
+                    err_detail = cli_res.stderr.strip() or cli_res.stdout.strip() or code_hint
+                    raise BatchRunnerError(f"CLI normalize échouée ({code_hint}) : {err_detail}")
+                self._log(f"  [{idx}/{len(queue)}] [3/3 Upload] rclone -> {entry.output_rel_path}")
                 self.upload_video(local_out, entry)
-            except (BatchRunnerError, OSError, ValueError) as exc:
+            except (BatchRunnerError, OSError, ValueError, RuntimeError, LookupError, TypeError) as exc:
                 summary.failed += 1
                 self._log(f"  [ECHEC] {entry.rel_path} -> {exc}")
                 self._record_status(entry, "failed", str(exc))

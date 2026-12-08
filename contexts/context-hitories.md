@@ -1,3 +1,25 @@
+# 2026-12-08 15:25 — Batch Kaggle / rclone & règles de validation
+
+## 1. Objectif principal
+Normaliser en batch les vidéos d'un Google Drive de 5 To (fichiers ≤ 8 Go max, ligne locale à Madagascar bridée à 5 Mo/s) vers un nouveau dossier MP4 Web sans jamais supprimer les originaux, en exécutant `main.py normalize` via `rclone` sur Kaggle.
+
+## 2. Faits et contraintes établis
+- **Règle de travail stricte** : **toujours exposer le problème identifié et la solution proposée avant de modifier ou d'écrire quoi que ce soit.**
+- **Environnement Kaggle (`scripts/kaggle_batch.py`)** : dossiers temporaires forcés dans `/kaggle/temp/transcodage_batch` (hors limite 20 Go de `/kaggle/working/`), traitement 1 vidéo à la fois, suppression locale systématique (`in/` et `out/`), zéro suppression sur Drive, arrêt préventif à 11 h avant coupure Kaggle à 12 h.
+- **Paramètres CLI & nommage** : `main.py normalize` avec `--device auto --lang fra --threads 4 --preset veryfast --crf 23 --no-log-file --json` ; nommage de sortie sans collision `<rel_path>.mp4` (`film.mkv.mp4`, `film.avi.mp4`).
+- **Logs structurés & reprise** : journal `scripts/.log_<nom_dossier_source>` avec sections `[success]` et `[error]` (synchronisé sur Drive `<upload_dir>/`) et flag `--only-errors` pour ne retenter que les échecs ; streaming temps réel de `stderr` (`Popen` + `PYTHONUNBUFFERED=1`) + `--stats 15s --stats-one-line` sur `rclone`.
+- **Auth & chemins `rclone`** : `resolve_rclone_config` gère `--rclone-conf`, `RCLONE_CONF_PATH`, `RCLONE_CONF` (env/Kaggle Secret) avec réparation automatique des `rclone.conf` aplatis sur 1 ligne par Kaggle Secrets (et support Base64) ; normalisation des `./` en début de chemin ; dépôt privé cloné sur Kaggle via Kaggle Secret `GITHUB_TOKEN` ; remote Drive actif : `gdrive_jellyfin`.
+
+## 3. État actuel
+- Créé et enrichi [kaggle_batch.py](file:///i:/Projects/transcodage/scripts/kaggle_batch.py) et [test_kaggle_batch.py](file:///i:/Projects/transcodage/tests/test_kaggle_batch.py).
+- `ruff check` propre et suite complète `unittest` validée.
+
+## 4. Prochaines étapes
+- Pousser les mises à jour sur GitHub (`git push`), révoquer/regénérer l'ancien `client_secret` / `refresh_token` OAuth exposé en chat, puis relancer sur Kaggle (`--remote gdrive_jellyfin --source-dir "autre/animations"`).
+- Surveiller le premier transfert et encodage en direct dans Kaggle pour identifier la cause exacte si une vidéo échoue (OOM, signal `-9`, timeout 2 h, ou erreur FFmpeg).
+
+---
+
 # 2026-12-07 19:32 — Modèle centré `files` & `GET /files/{file_id}/specifications`
 
 ## 1. Objectif principal

@@ -19,6 +19,7 @@ from scripts.kaggle_batch import (
     CommandOutput,
     DriveVideoEntry,
     KaggleDriveBatchRunner,
+    _default_executor,
     default_batch_log_path,
     normalize_rclone_conf_text,
     parse_batch_log,
@@ -335,6 +336,49 @@ class KaggleBatchTests(unittest.TestCase):
         summary = runner.run()
         self.assertTrue(summary.stopped_for_time_budget)
         self.assertEqual(summary.succeeded, 0)
+
+    def test_default_executor_streams_stderr_and_captures_stdout(self) -> None:
+        streamed: list[str] = []
+        out = _default_executor(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.write('ok-json'); sys.stderr.write('step-1\\nstep-2\\n')",
+            ],
+            stream_stderr=True,
+            stderr_writer=streamed.append,
+        )
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout, "ok-json")
+        self.assertIn("step-1", "".join(streamed))
+        self.assertIn("step-2", out.stderr)
+
+    def test_rclone_transfer_includes_stats_flags(self) -> None:
+        executor = _FakeExecutor(source_items=[{"Path": "clip.mkv", "Size": 1000}])
+        config = BatchConfig(
+            remote="gdrive",
+            source_dir="src",
+            upload_dir="dst",
+            work_dir=self.work_dir,
+            log_file=self.log_file,
+            rclone_conf=self.conf_file,
+        )
+        runner = KaggleDriveBatchRunner(
+            config,
+            executor=executor,
+            disk_free_fn=lambda _: 50 * 1024 * 1024 * 1024,
+            log_fn=lambda _: None,
+        )
+        runner.run()
+        copyto_calls = [
+            c
+            for c in executor.commands
+            if c[0] == "rclone" and c[3] == "copyto" and "clip.mkv" in " ".join(c)
+        ]
+        self.assertEqual(len(copyto_calls), 2)
+        for call in copyto_calls:
+            self.assertIn("--stats", call)
+            self.assertIn("--stats-one-line", call)
 
 
 if __name__ == "__main__":
