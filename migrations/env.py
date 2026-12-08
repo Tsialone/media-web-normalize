@@ -11,7 +11,7 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from transcodage.infrastructure.database import Base  # noqa: E402
+from transcodage.infrastructure.persistence import Base  # noqa: E402
 
 config = context.config
 target_metadata = Base.metadata

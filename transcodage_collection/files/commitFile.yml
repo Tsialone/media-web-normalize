@@ -1,0 +1,22 @@
+info:
+  name: commitFile
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/files/8e6905bbc22e4754b35215dc50b5c547/commit"
+  body:
+    type: file
+    data:
+      - filePath: C:\Users\tsial\Downloads\Moss.and.Freud.2025.MULTi.1080p.WEB.H265-SUPPLY.mkv
+        contentType: video/x-matroska
+        selected: true
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

@@ -9,20 +9,48 @@ import unittest
 from sqlalchemy import inspect, text
 
 from transcodage.config.settings import PipelineConfig
-from transcodage.domain.exceptions import (
+from transcodage.domain.common import (
     AuthenticationError,
     DuplicateUserError,
     InvalidMediaError,
     JobNotFoundError,
     ResourceLimitError,
 )
+from transcodage.domain.files import (
+    FileRole,
+    FileSpecifications,
+    FileStatus,
+    FileType,
+    StoredFile,
+)
 from transcodage.domain.jobs import JobStatus, TranscodeJob
+from transcodage.domain.media import (
+    AudioStreamInfo,
+    AudioTransform,
+    CompatibilityMatrixReport,
+    ContainerInfo,
+    HealthReport,
+    MediaProfile,
+    NormalizationAction,
+    NormalizationPlan,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
+    SubtitleCategory,
+    SubtitleStreamInfo,
+    VideoStreamInfo,
+    VideoTransform,
+)
 from transcodage.domain.users import User
-from transcodage.infrastructure.auth import PasswordHasher, TokenService
-from transcodage.infrastructure.database import DatabaseManager
-from transcodage.infrastructure.job_store import SQLAlchemyJobRepository
+from transcodage.infrastructure.persistence import (
+    DatabaseManager,
+    SQLAlchemyFileRepository,
+    SQLAlchemyFileSpecificationsRepository,
+    SQLAlchemyJobRepository,
+    SQLAlchemyUserRepository,
+)
+from transcodage.infrastructure.security import PasswordHasher, TokenService
 from transcodage.infrastructure.storage import LocalStorageBackend
-from transcodage.infrastructure.user_store import SQLAlchemyUserRepository
 
 
 class LocalStorageBackendTestCase(unittest.TestCase):
@@ -133,11 +161,11 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
 
         inspector = inspect(db.engine)
         tables = set(inspector.get_table_names())
-        self.assertEqual(tables, {"alembic_version", "jobs", "users"})
+        self.assertEqual(tables, {"alembic_version", "file_specifications", "files", "jobs", "users"})
 
         with db.session_scope() as session:
             version = session.scalar(text("SELECT version_num FROM alembic_version"))
-        self.assertEqual(version, "0001_initial")
+        self.assertEqual(version, "0003_file_specifications")
 
     def test_user_repository_crud_and_uniqueness(self) -> None:
         _, db = self._create_migrated_db()
@@ -292,6 +320,178 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
 
         with self.assertRaises(JobNotFoundError):
             jobs.update_progress("unknown", 50.0)
+
+    def test_file_repository_lifecycle_type_filtering_and_ttl(self) -> None:
+        tmp_path, db = self._create_migrated_db()
+        users = SQLAlchemyUserRepository(db)
+        files = SQLAlchemyFileRepository(db)
+        user = users.create_user(
+            User(
+                user_id="usr-files",
+                email="files@example.com",
+                username="filesuser",
+                password_hash="scrypt$00$00",
+                is_active=True,
+                created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        vid = StoredFile.create_uploading(
+            file_id="file-vid",
+            user=user,
+            original_filename="movie.mkv",
+            storage_path=tmp_path / "files" / "file-vid" / "movie.mkv",
+        )
+        img = StoredFile.create_uploading(
+            file_id="file-img",
+            user=user,
+            original_filename="poster.png",
+            storage_path=tmp_path / "files" / "file-img" / "poster.png",
+        )
+        files.create(vid)
+        files.create(img)
+
+        updated = files.update_upload_bytes("file-vid", 512)
+        self.assertEqual(updated.size_bytes, 512)
+        self.assertEqual(updated.file_type, FileType.VIDEO)
+
+        ready_vid = files.mark_ready("file-vid", size_bytes=1024, expires_at=t0 + timedelta(hours=1))
+        self.assertEqual(ready_vid.status, FileStatus.READY)
+        self.assertEqual(ready_vid.size_bytes, 1024)
+
+        ready_img = files.mark_ready("file-img", size_bytes=256, expires_at=t0 + timedelta(hours=10))
+        self.assertEqual(ready_img.file_type, FileType.IMAGE)
+
+        only_videos = files.list_by_user("usr-files", file_type=FileType.VIDEO, role=FileRole.UPLOAD)
+        self.assertEqual([item.file_id for item in only_videos], ["file-vid"])
+
+        expired = files.list_expired_files(now=t0 + timedelta(hours=2))
+        self.assertEqual([item.file_id for item in expired], ["file-vid"])
+
+        self.assertTrue(files.delete_file("file-vid"))
+        self.assertIsNone(files.get("file-vid"))
+
+    def test_file_specifications_repository_upsert_roundtrip_and_cascade_delete(self) -> None:
+        tmp_path, db = self._create_migrated_db()
+        users = SQLAlchemyUserRepository(db)
+        files = SQLAlchemyFileRepository(db)
+        specs_repo = SQLAlchemyFileSpecificationsRepository(db)
+
+        user = users.create_user(
+            User(
+                user_id="usr-specs",
+                email="specs@example.com",
+                username="specsuser",
+                password_hash="scrypt$00$00",
+                is_active=True,
+                created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+            )
+        )
+        stored = files.create(
+            StoredFile.create_uploading(
+                file_id="file-specs-1",
+                user=user,
+                original_filename="clip.mkv",
+                storage_path=tmp_path / "files" / "file-specs-1" / "clip.mkv",
+            )
+        )
+
+        profile = MediaProfile(
+            container=ContainerInfo(
+                format_name="matroska,webm",
+                duration_seconds=12.5,
+                size_bytes=4096,
+                has_faststart=False,
+            ),
+            video=VideoStreamInfo(
+                index=0,
+                codec_name="h264",
+                width=1280,
+                height=720,
+                fps=25.0,
+                is_vfr=False,
+                pix_fmt="yuv420p",
+            ),
+            audio_streams=(
+                AudioStreamInfo(index=1, codec_name="aac", sample_rate=48000, channels=2, language="fra"),
+            ),
+            subtitle_streams=(
+                SubtitleStreamInfo(index=2, codec_name="subrip", category=SubtitleCategory.TEXT, language="fra"),
+            ),
+        )
+        matrix = CompatibilityMatrixReport(
+            checks=(
+                RequirementCheck(
+                    key="container.format",
+                    label="Format MP4",
+                    category="container",
+                    status=RequirementStatus.FAIL,
+                    severity=RequirementSeverity.REQUIRED,
+                    actual_value="matroska",
+                    expected_value="mp4",
+                    reason="MKV not universally supported",
+                ),
+            )
+        )
+        plan = NormalizationPlan(
+            action=NormalizationAction.REMUX,
+            reasons=("Remux to MP4",),
+            selected_video_index=0,
+            selected_audio_index=1,
+            selected_audio_language="fra",
+            video_transforms=(),
+            audio_transforms=(AudioTransform.COPY_STREAM,),
+            drop_subtitles=True,
+            apply_faststart=True,
+        )
+        initial = FileSpecifications(
+            file_id=stored.file_id,
+            user_id=user.user_id,
+            health=HealthReport(is_healthy=True, has_video_stream=True),
+            profile=profile,
+            compatibility=matrix,
+            plan=plan,
+            preferred_audio_lang="fra",
+            health_check_mode="sample",
+        )
+        saved = specs_repo.upsert(initial)
+        self.assertEqual(saved.file_id, stored.file_id)
+        self.assertEqual(saved.plan.action, NormalizationAction.REMUX)
+        self.assertEqual(saved.profile.video.width, 1280)
+        self.assertEqual(saved.profile.audio_streams[0].language, "fra")
+        self.assertEqual(saved.compatibility.failed_count, 1)
+
+        reloaded = specs_repo.get_by_file_id(stored.file_id)
+        self.assertIsNotNone(reloaded)
+        assert reloaded is not None
+        self.assertEqual(reloaded.plan.selected_audio_language, "fra")
+        self.assertEqual(reloaded.profile.subtitle_streams[0].category, SubtitleCategory.TEXT)
+
+        # Mise à jour (upsert)
+        updated = specs_repo.upsert(
+            FileSpecifications(
+                file_id=stored.file_id,
+                user_id=user.user_id,
+                health=HealthReport(is_healthy=True, has_video_stream=True),
+                profile=profile,
+                compatibility=matrix,
+                plan=NormalizationPlan(
+                    action=NormalizationAction.TRANSCODE_VIDEO,
+                    reasons=("Upsert test",),
+                    video_transforms=(VideoTransform.YUV420P_BT709,),
+                ),
+                preferred_audio_lang="eng",
+                health_check_mode="full",
+            )
+        )
+        self.assertEqual(updated.preferred_audio_lang, "eng")
+        self.assertEqual(updated.health_check_mode, "full")
+        self.assertEqual(updated.plan.action, NormalizationAction.TRANSCODE_VIDEO)
+
+        # Cascade DELETE lorsque le fichier parent est supprimé
+        self.assertTrue(files.delete_file(stored.file_id))
+        self.assertIsNone(specs_repo.get_by_file_id(stored.file_id))
 
 
 if __name__ == "__main__":

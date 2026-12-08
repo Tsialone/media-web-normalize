@@ -1,8 +1,7 @@
 # Guide Backend Web & API (`run-web.md`)
 
-> **État actuel (Sprint 3-1 terminé)** :
-> - **Disponible** : socle persistant backend (`LocalStorageBackend`, utilisateurs `User` + hachage `scrypt` + JWT HS256, ORM SQLAlchemy, migrations **Alembic**, dépôts `SQLAlchemyUserRepository` et `SQLAlchemyJobRepository`).
-> - **À venir** : `TranscodeWorker` 1-job (3-2), API REST FastAPI (3-3) et commandes `main.py serve` / `migrate` + Docker (3-4).
+> **État actuel (Sprint 3 complet)** :
+> - **Disponible** : socle SQLAlchemy + Alembic, `TranscodeWorker` séquentiel (1 job à la fois + progression temps réel + purge TTL), **API REST FastAPI** (`/health`, `/auth/*`, `/jobs/*`, Swagger `/docs`), commandes CLI `main.py serve` / `migrate`, et conteneurisation **Docker**.
 
 ---
 
@@ -18,7 +17,7 @@ Sur cette machine, les dépendances backend (`sqlalchemy`, `alembic`, `fastapi`,
 
 ---
 
-## 2. Lancer les tests Sprint 3-1
+## 2. Lancer les tests Sprint 3-1 & 3-2
 
 ### Tests ciblés Sprint 3-1 (stockage, auth JWT, Alembic, dépôts SQLAlchemy)
 
@@ -26,11 +25,88 @@ Sur cette machine, les dépendances backend (`sqlalchemy`, `alembic`, `fastapi`,
 .\.venv\Scripts\python.exe -m unittest tests.test_sprint3_storage_db -v
 ```
 
-### Suite complète (Sprints 1, 2 et 3-1)
+### Tests ciblés Sprint 3-2 (`TranscodeWorker` séquentiel + intégration FFmpeg)
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_worker -v
+```
+
+### Tests ciblés Sprint 3-3 (API FastAPI, Auth JWT, isolation & upload/download)
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_api -v
+```
+
+### Suite complète (Sprints 1, 2, 3-1, 3-2 et 3-3)
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+---
+
+## 2bis. Lancer et tester l'API FastAPI en local (`main.py serve`)
+
+Démarrer le serveur API + Worker directement via `main.py` :
+
+```powershell
+.\.venv\Scripts\python.exe main.py serve --host 127.0.0.1 --port 8000
+```
+
+*(Ou en mode rechargement dev : `.\.venv\Scripts\python.exe main.py serve --host 127.0.0.1 --port 8000 --reload`.)*
+
+---
+
+## 2ter. Déploiement Docker (Petit VPS : 1.5 vCPU / 1536 Mo RAM)
+
+```powershell
+# Définir un vrai secret JWT en production avant de lancer
+$env:TRANSCODAGE_JWT_SECRET_KEY = "votre-cle-secrete-longue-et-aleatoire"
+docker compose up --build -d
+docker compose logs -f
+```
+
+Variables d'environnement supportées par `PipelineConfig.from_env()` :
+- `TRANSCODAGE_STORAGE_DIR` (racine `inputs/`, `api_inputs/`, `outputs/`, `segments/`, `logs/`)
+- `TRANSCODAGE_DATABASE_URL` (défaut : `sqlite:///storage/transcodage.db`)
+- `TRANSCODAGE_JWT_SECRET_KEY`, `TRANSCODAGE_JWT_EXPIRE_MINUTES`
+- `TRANSCODAGE_AUTH_COOKIE_NAME`, `TRANSCODAGE_AUTH_COOKIE_SECURE`, `TRANSCODAGE_AUTH_COOKIE_SAMESITE`
+- `TRANSCODAGE_CORS_ORIGINS` (ex. `http://localhost:5173,https://app.tondomaine.com`)
+- `TRANSCODAGE_JOB_RETENTION_HOURS`, `TRANSCODAGE_MAX_FILE_SIZE_MB`
+- `TRANSCODAGE_PROCESSING_DEVICE`, `TRANSCODAGE_FFMPEG_PRESET`, `TRANSCODAGE_FFMPEG_THREADS`, `TRANSCODAGE_LOG_LEVEL`
+
+---
+
+## 2quater. Intégration Frontend React (Cookie `HttpOnly` + `<video>`)
+
+L'API supporte les **2 modes en parallèle** :
+- **React / Navigateur** : `POST /auth/login` pose un cookie `HttpOnly` (`transcodage_access_token`) et `POST /auth/logout` le supprime. Aucun stockage dans `localStorage` nécessaire.
+- **API / Swagger / `curl`** : `Authorization: Bearer <token>` reste toujours accepté.
+
+Exemple React (`fetch` avec `credentials: "include"`) :
+
+```ts
+// Login : le cookie HttpOnly est posé automatiquement par le navigateur
+await fetch("http://127.0.0.1:8000/auth/login", {
+  method: "POST",
+  credentials: "include",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ email, password }),
+});
+
+// Upload chunké recommandé pour gros fichiers React (0% -> 100% côté client) :
+// 1) POST /jobs/transcodes (JSON) -> job_id
+// 2) Boucle PUT /jobs/transcodes/${jobId}/chunks?offset=${offset} (Blob slice 8 Mo, credentials: "include")
+// 3) POST /jobs/transcodes/${jobId}/commit -> 202 Accepted
+
+// Lecture vidéo directe dans React (streaming HTTP Range 206 + cookie HttpOnly)
+// <video controls src={`http://127.0.0.1:8000/jobs/transcodes/${jobId}/download`} />
+```
+
+- Documentation interactive Swagger : [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- Vérification de santé : `http://127.0.0.1:8000/health`
+
+*(Pour le parcours complet Bruno / Postman, consultez [run-api.md](run-api.md).)*
 
 ---
 

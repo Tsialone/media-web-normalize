@@ -1,46 +1,67 @@
-"""Modèles et entités du domaine vidéo."""
+"""Modèles, invariants, ports et entités du domaine."""
 
-from transcodage.domain.compatibility import (
-    CompatibilityLevel,
-    CompatibilityMatrixReport,
-    RequirementCheck,
-    RequirementSeverity,
-    RequirementStatus,
-    WebCompatibilityEvaluator,
-)
-from transcodage.domain.decision import (
-    AudioTransform,
-    NormalizationAction,
-    NormalizationPlan,
-    NormalizationPlanner,
-    NormalizationResult,
-    VideoTransform,
-)
-from transcodage.domain.exceptions import (
+from transcodage.domain.auth import PasswordHasherPort, TokenServicePort
+from transcodage.domain.common import (
     AuthenticationError,
     AuthorizationError,
     CommandTimeoutError,
     CorruptedMediaError,
     DuplicateUserError,
+    FileStateConflictError,
     InvalidMediaError,
     JobNotFoundError,
+    JobStateConflictError,
     MediaSplitError,
     ResourceLimitError,
+    StorageBackend,
+    StoredFileNotFoundError,
     TranscodeError,
 )
-from transcodage.domain.jobs import JobStatus, TranscodeJob
-from transcodage.domain.models import (
+from transcodage.domain.files import (
+    FileReadStore,
+    FileRole,
+    FileSpecifications,
+    FileSpecificationsRepository,
+    FileStatus,
+    FileType,
+    FileWriteStore,
+    StoredFile,
+)
+from transcodage.domain.jobs import (
+    JobParameters,
+    JobQueueNotifier,
+    JobReadStore,
+    JobStatus,
+    JobWriteStore,
+    TranscodeJob,
+    WorkerJobStore,
+)
+from transcodage.domain.media import (
     AudioStreamInfo,
+    AudioTransform,
+    BaseVideo,
+    CompatibilityLevel,
+    CompatibilityMatrixReport,
     ContainerInfo,
     HealthReport,
     MediaProfile,
+    NormalizationAction,
+    NormalizationPlan,
+    NormalizationPlanner,
+    NormalizationResult,
     PartSelection,
+    RequirementCheck,
+    RequirementSeverity,
+    RequirementStatus,
+    SourceVideo,
     SubtitleCategory,
     SubtitleStreamInfo,
+    VideoSegment,
     VideoStreamInfo,
+    VideoTransform,
+    WebCompatibilityEvaluator,
 )
-from transcodage.domain.users import User
-from transcodage.domain.video import BaseVideo, SourceVideo, VideoSegment
+from transcodage.domain.users import User, UserRepository
 
 __all__ = [
     "AudioStreamInfo",
@@ -54,10 +75,23 @@ __all__ = [
     "ContainerInfo",
     "CorruptedMediaError",
     "DuplicateUserError",
+    "FileReadStore",
+    "FileRole",
+    "FileSpecifications",
+    "FileSpecificationsRepository",
+    "FileStateConflictError",
+    "FileStatus",
+    "FileType",
+    "FileWriteStore",
     "HealthReport",
     "InvalidMediaError",
     "JobNotFoundError",
+    "JobParameters",
+    "JobQueueNotifier",
+    "JobReadStore",
+    "JobStateConflictError",
     "JobStatus",
+    "JobWriteStore",
     "MediaProfile",
     "MediaSplitError",
     "NormalizationAction",
@@ -65,18 +99,25 @@ __all__ = [
     "NormalizationPlanner",
     "NormalizationResult",
     "PartSelection",
+    "PasswordHasherPort",
     "RequirementCheck",
     "RequirementSeverity",
     "RequirementStatus",
     "ResourceLimitError",
     "SourceVideo",
+    "StorageBackend",
+    "StoredFile",
+    "StoredFileNotFoundError",
     "SubtitleCategory",
     "SubtitleStreamInfo",
+    "TokenServicePort",
     "TranscodeError",
     "TranscodeJob",
     "User",
+    "UserRepository",
     "VideoSegment",
     "VideoStreamInfo",
     "VideoTransform",
     "WebCompatibilityEvaluator",
+    "WorkerJobStore",
 ]

@@ -115,6 +115,7 @@ C'est l'un des sujets les plus piégeux du développement vidéo web. **Ce qui f
 - **Flux multiples ou inattendus dans un conteneur** :
   - Présence d'une pochette intégrée (`attached_pic` / MJPEG) détectée comme un flux vidéo par FFmpeg -> sans filtrage strict (`-map 0:v:0` en excluant `attached_pic`, ou sélection par `ffprobe`), FFmpeg tente d'encoder l'image fixe ou échoue.
   - Flux de données (`tmcd` timecode Apple, `bin_data`, chapitres) : certains flux `data` font planter le muxer MP4 s'ils sont copiés aveuglément (`-map 0`).
+  - **Piège chapitres MKV/MOV → MP4 (`Referenced QT chapter track not found`)** : mapper uniquement vidéo/audio avec `-sn -dn` *(et/ou `-map_metadata -1`)* **sans `-map_chapters -1`** pousse le muxer MP4/MOV de FFmpeg à écrire une référence de piste de chapitres QuickTime orpheline. À la relecture (`ffmpeg -v error -xerror`), le MP4 échoue avec `Referenced QT chapter track not found`. **Règle appliquée** : toujours inclure **`-map_chapters -1`** lors de la normalisation, du découpage en segments et de la concaténation.
 - **Changement de résolution en cours de vidéo** :
   - Certaines captures WebM/TS/concaténations changent de dimensions en plein milieu -> le filtre `scale` doit forcer une taille constante de sortie pour éviter le crash de `libx264`.
 - **Décalages de timestamps (`start_time != 0`, PTS négatifs, B-frames corrompues)** :

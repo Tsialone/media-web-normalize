@@ -40,44 +40,46 @@
 
 ## 3-2. Worker séquentiel (1 job à la fois) avec suivi de progression temps réel
 
-- [ ] **Implémenter `TranscodeWorker` (`worker/transcode_worker.py`)**
-  - [ ] Thread dédié unique (concurrence = **1 job à la fois**) consommant `SQLiteJobStore`.
-  - [ ] Callback de progression vers `SQLiteJobStore.update_progress(...)` pendant `NormalizationPipeline` (throttlé, ex. >= 2% ou >= 1.5s).
-  - [ ] Suppression immédiate du fichier uploadé brut (`api_inputs/<job_id>/`) dès la fin du traitement (succès ou échec).
-  - [ ] Arrêt propre (`stop()`) au shutdown de FastAPI.
-- [ ] **Tests unitaires & d'intégration `TranscodeWorker`**
-  - [ ] Traitement séquentiel de 2 jobs en file, progression et passage à `COMPLETED`.
-  - [ ] Gestion d'un job corrompu (`REJECTED` / `FAILED`) sans bloquer le job suivant.
+- [x] **Implémenter `TranscodeWorker` (`worker/transcode_worker.py`)**
+  - [x] Thread dédié unique (concurrence = **1 job à la fois**) consommant `SQLAlchemyJobRepository`.
+  - [x] Callback de progression vers `SQLAlchemyJobRepository.update_progress(...)` pendant `NormalizationPipeline` (throttlé, >= 2% ou >= 1.5s).
+  - [x] Suppression immédiate du fichier uploadé brut (`api_inputs/<job_id>/`) dès la fin du traitement (succès ou échec) + purge TTL périodique `purge_expired_jobs()`.
+  - [x] Arrêt propre (`stop()`) au shutdown de FastAPI.
+- [x] **Tests unitaires & d'intégration `TranscodeWorker`**
+  - [x] Traitement séquentiel de 2 jobs en file, progression et passage à `COMPLETED`.
+  - [x] Gestion d'un job corrompu/en erreur (`REJECTED` / `FAILED`) sans bloquer le job suivant, reprise sur redémarrage et purge TTL.
 
 ---
 
 ## 3-3. API FastAPI (`src/transcodage/api/`)
 
-- [ ] **Dépendances & Schémas DTO (`api/schemas.py`)**
-  - [ ] Ajouter `fastapi`, `uvicorn[standard]`, `python-multipart`, `httpx` (pour tests) dans `pyproject.toml`.
-  - [ ] DTOs Pydantic : `RegisterRequest`, `LoginRequest`, `TokenResponse`, `UserResponse`, `JobCreateResponse`, `JobStatusResponse`, `JobListResponse`, `HealthCheckResponse`.
-- [ ] **Routes Auth & Jobs (`api/app.py`)**
-  - [ ] `GET /health` : état du service, disponibilité `ffmpeg`/`ffprobe`, profondeur de la file.
-  - [ ] `POST /auth/register` : création de compte (201) avec vérification unicité email/username.
-  - [ ] `POST /auth/login` : vérification mot de passe → retourne JWT Bearer.
-  - [ ] `GET /auth/me` : profil de l'utilisateur authentifié.
-  - [ ] `POST /jobs` *(authentifié)* : upload multipart streamé + paramètres (`lang`, `device`, `preset`, `crf`, `minutes`, `parts`) → crée `TranscodeJob(user_id=current_user.user_id)` → `202 Accepted`.
-  - [ ] `GET /jobs` *(authentifié)* : liste les jobs de l'utilisateur courant.
-  - [ ] `GET /jobs/{job_id}` *(authentifié, propriétaire uniquement)* : statut, progression temps réel (`progress_percent`, `progress_label`), action, score Web, tailles, erreur.
-  - [ ] `GET /jobs/{job_id}/download` *(authentifié, propriétaire uniquement)* : téléchargement streamé (`FileResponse` avec HTTP Range) du MP4 si `COMPLETED`.
-  - [ ] `DELETE /jobs/{job_id}` *(authentifié, propriétaire uniquement)* : suppression explicite du job et de ses fichiers.
-  - [ ] Lifespan FastAPI : initialise `SQLiteUserStore` + `SQLiteJobStore`, démarre `TranscodeWorker` et la purge TTL, arrête proprement au shutdown.
-- [ ] **Tests API FastAPI (`tests/test_api.py`)**
-  - [ ] Register / Login / `/auth/me` / accès refusé sans token (`401`).
-  - [ ] Isolation propriétaire : utilisateur B ne peut ni lire, ni télécharger, ni supprimer un job de utilisateur A (`403`/`404`).
-  - [ ] Flux complet `POST /jobs` → `GET /jobs/{id}` → `GET /jobs/{id}/download` → `DELETE /jobs/{id}`.
+- [x] **Dépendances & Schémas DTO (`api/schemas.py`)**
+  - [x] Ajouter `fastapi`, `uvicorn`, `python-multipart`, `httpx` (pour tests) dans `pyproject.toml`.
+  - [x] DTOs Pydantic : `RegisterRequest`, `LoginRequest`, `TokenResponse`, `UserResponse`, `JobCreateResponse`, `JobStatusResponse`, `JobListResponse`, `HealthCheckResponse`.
+- [x] **Routes Auth & Jobs (`api/app.py`)**
+  - [x] `GET /health` : état du service, disponibilité `ffmpeg`/`ffprobe`, profondeur de la file.
+  - [x] `POST /auth/register` : création de compte (201) avec vérification unicité email/username.
+  - [x] `POST /auth/login` : vérification mot de passe → retourne JWT Bearer.
+  - [x] `GET /auth/me` : profil de l'utilisateur authentifié.
+  - [x] `POST /jobs/transcodes` *(authentifié)* : initialise un job `UPLOADING` (JSON `filename`, `lang`, `device`, `preset`, `crf`, `minutes`, `parts`) → `201 Created`.
+  - [x] `PUT /jobs/transcodes/{job_id}/chunks` *(authentifié)* : écriture streamée/chunkée directe (`request.stream()`) avec contrôle d'offset et de taille max.
+  - [x] `POST /jobs/transcodes/{job_id}/commit` *(authentifié)* : valide le fichier uploadé, passe en `PENDING` et réveille le worker → `202 Accepted`.
+  - [x] `GET /jobs/transcodes` *(authentifié)* : liste les jobs de transcodage de l'utilisateur courant.
+  - [x] `GET /jobs/transcodes/{job_id}` *(authentifié, propriétaire uniquement)* : statut, progression temps réel (`progress_percent`, `progress_label`), action, score Web, tailles, erreur.
+  - [x] `GET /jobs/transcodes/{job_id}/download` *(authentifié, propriétaire uniquement)* : téléchargement streamé (`FileResponse` avec HTTP Range) du MP4 si `COMPLETED`.
+  - [x] `DELETE /jobs/transcodes/{job_id}` *(authentifié, propriétaire uniquement)* : suppression explicite du job et de ses fichiers.
+  - [x] Lifespan FastAPI : initialise `SQLAlchemyUserRepository` + `SQLAlchemyJobRepository`, démarre `TranscodeWorker` et la purge TTL, arrête proprement au shutdown.
+- [x] **Tests API FastAPI (`tests/test_api.py`)**
+  - [x] Register / Login (JWT Bearer + Cookie `HttpOnly`) / Logout / `/auth/me` / accès refusé sans token (`401`).
+  - [x] Isolation propriétaire : utilisateur B ne peut ni lire, ni télécharger, ni supprimer un job de utilisateur A (`403`/`404`).
+  - [x] Flux complet `POST /jobs/transcodes` → `PUT .../chunks` → `POST .../commit` → `GET /jobs/transcodes/{id}` → `GET /jobs/transcodes/{id}/download` (dont HTTP Range) → `DELETE /jobs/transcodes/{id}`.
 
 ---
 
 ## 3-4. Conteneurisation Docker (Petit VPS), CLI Serveur & Documentation
 
-- [ ] **Créer `Dockerfile`, `.dockerignore` et `docker-compose.yml`**
-  - [ ] Image Python 3.11+ slim avec `ffmpeg`, utilisateur non-root, volume persistant `/app/storage`.
-  - [ ] Configuration ressources recommandées (`cpus: "1.5"`, `mem_limit: "1536m"` dans `docker-compose.yml` pour petit VPS).
-- [ ] **Ajouter `python main.py serve` dans `main.py`** pour démarrer l'API + Worker simplement en local.
-- [ ] **Mettre à jour `README.md` et `run.md`** avec l'usage API (auth + upload + download), `curl` et le lancement Docker.
+- [x] **Créer `Dockerfile`, `.dockerignore` et `docker-compose.yml`**
+  - [x] Image Python 3.12 slim avec `ffmpeg`, utilisateur non-root `appuser`, volume persistant `/app/storage`.
+  - [x] Configuration ressources recommandées (`cpus: "1.5"`, `mem_limit: "1536m"` dans `docker-compose.yml` pour petit VPS) et `PipelineConfig.from_env()`.
+- [x] **Ajouter `python main.py serve` et `python main.py migrate` dans `main.py`** pour migrer la base et démarrer l'API + Worker simplement en local.
+- [x] **Mettre à jour `README.md`, `run.md`, `run-web.md` et `contexts/architecture.md`** avec l'architecture Hexagonale par domaine métier, l'usage API (`curl` / PowerShell) et le lancement Docker.
