@@ -187,3 +187,4 @@ cython_debug/
 *.mp4
 
 /storage/files
+*.db
