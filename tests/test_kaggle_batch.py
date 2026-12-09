@@ -133,11 +133,12 @@ class KaggleBatchTests(unittest.TestCase):
         self.assertIn("mon_drive", str(ctx.exception))
         self.assertIn("gdrive:autre/animations", str(ctx.exception))
 
-    def test_output_rel_path_avoids_extension_collisions(self) -> None:
+    def test_output_rel_path_avoids_double_extension_by_default(self) -> None:
         mkv = DriveVideoEntry(rel_path="sub/film.mkv", size_bytes=1024)
-        avi = DriveVideoEntry(rel_path="sub/film.avi", size_bytes=1024)
-        self.assertEqual(mkv.output_rel_path, "sub/film.mkv.mp4")
-        self.assertEqual(avi.output_rel_path, "sub/film.avi.mp4")
+        mp4 = DriveVideoEntry(rel_path="sub/David.mp4", size_bytes=1024)
+        self.assertEqual(mkv.output_rel_path, "sub/film.mp4")
+        self.assertEqual(mp4.output_rel_path, "sub/David.mp4")
+        self.assertEqual(mkv.legacy_output_rel_path, "sub/film.mkv.mp4")
 
     def test_resolve_rclone_config_supports_kaggle_secret(self) -> None:
         resolved = resolve_rclone_config(
@@ -176,6 +177,7 @@ class KaggleBatchTests(unittest.TestCase):
             source_items=[
                 {"Path": "sub/film.mkv", "Size": 1000, "ID": "1"},
                 {"Path": "sub/film.avi", "Size": 2000, "ID": "2"},
+                {"Path": "solo.mkv", "Size": 1200, "ID": "2b"},
                 {"Path": "done.mov", "Size": 1500, "ID": "3"},
                 {"Path": "huge.mp4", "Size": 9 * 1024 * 1024 * 1024, "ID": "4"},
                 {"Path": "notes.txt", "Size": 100, "ID": "5"},
@@ -200,18 +202,19 @@ class KaggleBatchTests(unittest.TestCase):
         )
         summary = runner.run()
 
-        self.assertEqual(summary.total_found, 4)
+        self.assertEqual(summary.total_found, 5)
         self.assertEqual(summary.skipped_existing, 1)
         self.assertEqual(summary.skipped_too_large, 1)
-        self.assertEqual(summary.succeeded, 2)
+        self.assertEqual(summary.succeeded, 3)
         self.assertEqual(summary.failed, 0)
 
-        self.assertIn("gdrive:dst/sub/film.avi.mp4", executor.uploaded_files)
-        self.assertIn("gdrive:dst/sub/film.mkv.mp4", executor.uploaded_files)
+        self.assertIn("gdrive:dst/sub/film [avi].mp4", executor.uploaded_files)
+        self.assertIn("gdrive:dst/sub/film [mkv].mp4", executor.uploaded_files)
+        self.assertIn("gdrive:dst/solo.mp4", executor.uploaded_files)
 
         # Vérifie que les options CLI demandées (--device auto, --lang fra, --threads 4) sont passées
         cli_calls = [c for c in executor.commands if "normalize" in c]
-        self.assertEqual(len(cli_calls), 2)
+        self.assertEqual(len(cli_calls), 3)
         for call in cli_calls:
             self.assertIn("--device", call)
             self.assertEqual(call[call.index("--device") + 1], "auto")
@@ -311,12 +314,47 @@ class KaggleBatchTests(unittest.TestCase):
 
         self.assertEqual(summary.succeeded, 1)
         self.assertEqual(summary.failed, 0)
-        self.assertIn("gdrive:dst/retry_me.mkv.mp4", executor.uploaded_files)
-        self.assertNotIn("gdrive:dst/new_unseen.mkv.mp4", executor.uploaded_files)
+        self.assertIn("gdrive:dst/retry_me.mp4", executor.uploaded_files)
+        self.assertNotIn("gdrive:dst/new_unseen.mp4", executor.uploaded_files)
 
         succ, err = parse_batch_log(self.log_file.read_text(encoding="utf-8"))
         self.assertIn("retry_me.mkv", succ)
         self.assertNotIn("retry_me.mkv", err)
+
+    def test_skips_entries_listed_in_success_log_even_if_moved_from_drive(self) -> None:
+        self.log_file.write_text(
+            "[success]\n"
+            "moved_away.mkv | output=moved_away.mp4 | size=1000\n\n"
+            "[error]\n",
+            encoding="utf-8",
+        )
+        executor = _FakeExecutor(
+            source_items=[
+                {"Path": "moved_away.mkv", "Size": 1000},
+                {"Path": "fresh.mkv", "Size": 1000},
+            ],
+            dest_items=[],  # absent de --upload-dir car déplacé ailleurs
+        )
+        config = BatchConfig(
+            remote="gdrive",
+            source_dir="src",
+            upload_dir="dst",
+            work_dir=self.work_dir,
+            log_file=self.log_file,
+            rclone_conf=self.conf_file,
+        )
+        runner = KaggleDriveBatchRunner(
+            config,
+            executor=executor,
+            disk_free_fn=lambda _: 50 * 1024 * 1024 * 1024,
+            log_fn=lambda _: None,
+        )
+        summary = runner.run()
+
+        self.assertEqual(summary.skipped_existing, 1)
+        self.assertEqual(summary.succeeded, 1)
+        self.assertNotIn("gdrive:dst/moved_away.mp4", executor.uploaded_files)
+        self.assertIn("gdrive:dst/fresh.mp4", executor.uploaded_files)
 
     def test_stops_gracefully_on_time_budget(self) -> None:
         ticks = iter([0.0, 40000.0])  # dépasse max_session_seconds dès la 1ère vidéo
@@ -377,7 +415,7 @@ class KaggleBatchTests(unittest.TestCase):
         copyto_calls = [
             c
             for c in executor.commands
-            if c[0] == "rclone" and c[3] == "copyto" and "clip.mkv" in " ".join(c)
+            if c[0] == "rclone" and c[3] == "copyto" and "clip." in " ".join(c)
         ]
         self.assertEqual(len(copyto_calls), 2)
         for call in copyto_calls:

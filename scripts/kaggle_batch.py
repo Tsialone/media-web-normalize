@@ -12,9 +12,10 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 VIDEO_EXTENSIONS = frozenset({
     ".mp4",
@@ -135,6 +136,7 @@ class BatchConfig:
     dry_run: bool = False
     skip_failed: bool = True
     only_errors: bool = False
+    ignore_success_log: bool = False
     state_filename: str = "_batch_status.jsonl"
 
     def __post_init__(self) -> None:
@@ -174,10 +176,18 @@ class DriveVideoEntry:
     size_bytes: int
     md5: str | None = None
     remote_id: str | None = None
+    custom_output_rel_path: str | None = None
 
     @property
     def output_rel_path(self) -> str:
-        """Nom de sortie sans collision (ex: film.mkv -> film.mkv.mp4)."""
+        """Nom de sortie MP4 propre (ex: film.mkv -> film.mp4 ; film [mkv].mp4 si collision)."""
+        if self.custom_output_rel_path is not None:
+            return self.custom_output_rel_path
+        return str(PurePosixPath(self.rel_path).with_suffix(".mp4"))
+
+    @property
+    def legacy_output_rel_path(self) -> str:
+        """Ancien format de sortie (ex: film.mkv -> film.mkv.mp4) pour compatibilité."""
         return f"{self.rel_path}.mp4"
 
 
@@ -715,16 +725,31 @@ class KaggleDriveBatchRunner:
         failed_paths = self._load_existing_logs()
         skip_failed_effective = self._config.skip_failed and not self._config.only_errors
 
-        queue: list[DriveVideoEntry] = []
+        valid_items: list[dict[str, object]] = []
+        stem_counts: Counter[str] = Counter()
         for item in sorted(raw_sources, key=lambda x: str(x.get("Path", ""))):
             rel_path = item.get("Path")
             if not isinstance(rel_path, str) or not _is_video_filename(rel_path):
                 continue
+            valid_items.append(item)
+            stem_counts[str(PurePosixPath(rel_path).with_suffix(".mp4"))] += 1
+
+        queue: list[DriveVideoEntry] = []
+        for item in valid_items:
+            rel_path = str(item["Path"])
             summary.total_found += 1
             size_bytes = int(item.get("Size") or 0)
             if size_bytes <= 0 or size_bytes > self._config.max_file_size_bytes:
                 summary.skipped_too_large += 1
                 continue
+
+            src_posix = PurePosixPath(rel_path)
+            stem_mp4 = str(src_posix.with_suffix(".mp4"))
+            if stem_counts[stem_mp4] > 1:
+                ext_tag = src_posix.suffix.lstrip(".").lower() or "src"
+                custom_out = f"{src_posix.with_suffix('')} [{ext_tag}].mp4"
+            else:
+                custom_out = stem_mp4
 
             entry = DriveVideoEntry(
                 rel_path=rel_path,
@@ -735,8 +760,18 @@ class KaggleDriveBatchRunner:
                     else None
                 ),
                 remote_id=str(item["ID"]) if item.get("ID") is not None else None,
+                custom_output_rel_path=custom_out,
             )
-            if existing_outputs.get(entry.output_rel_path, 0) > 0:
+            already_in_success_log = (
+                not self._config.ignore_success_log
+                and not self._config.only_errors
+                and rel_path in self._success_log
+            )
+            already_on_drive = (
+                existing_outputs.get(entry.output_rel_path, 0) > 0
+                or existing_outputs.get(entry.legacy_output_rel_path, 0) > 0
+            )
+            if already_in_success_log or already_on_drive:
                 summary.skipped_existing += 1
                 continue
             if self._config.only_errors and rel_path not in failed_paths:
@@ -864,6 +899,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Filtrer et traiter uniquement les vidéos listées sous [error] dans le log",
     )
+    parser.add_argument(
+        "--ignore-success-log",
+        action="store_true",
+        help="Ne pas sauter via [success] du log (vérifier uniquement les fichiers présents sur Drive)",
+    )
     return parser
 
 
@@ -890,6 +930,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         skip_failed=not args.retry_failed,
         only_errors=args.only_errors,
+        ignore_success_log=args.ignore_success_log,
     )
     runner = KaggleDriveBatchRunner(config)
     try:
