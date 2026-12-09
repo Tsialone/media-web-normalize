@@ -5,11 +5,15 @@ info:
 
 http:
   method: PUT
-  url: "{{baseUrl}}/files/8e6905bbc22e4754b35215dc50b5c547/chunks"
+  url: "{{baseUrl}}/files/2fe9e362ca1f405d87800b9d9152303e/chunks?offset=0"
+  params:
+    - name: offset
+      value: "0"
+      type: query
   body:
     type: file
     data:
-      - filePath: C:\Users\tsial\Downloads\Moss.and.Freud.2025.MULTi.1080p.WEB.H265-SUPPLY.mkv
+      - filePath: C:\Users\tsial\Videos\film\One.Year.To.Live.Buy.A.Man.2026.MULTi.VFF.1080p.WEB.EAC3.5.1.H264-FRQC.mkv
         contentType: video/x-matroska
         selected: true
   auth: inherit

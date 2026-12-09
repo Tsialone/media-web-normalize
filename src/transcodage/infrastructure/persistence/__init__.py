@@ -11,6 +11,7 @@ from transcodage.infrastructure.persistence.database import (
     ensure_utc_optional,
     utcnow,
 )
+from transcodage.infrastructure.persistence.file_filters import FileFilter
 from transcodage.infrastructure.persistence.file_specs_store import (
     SQLAlchemyFileSpecificationsRepository,
 )
@@ -21,6 +22,7 @@ from transcodage.infrastructure.persistence.user_store import SQLAlchemyUserRepo
 __all__ = [
     "Base",
     "DatabaseManager",
+    "FileFilter",
     "FileSpecificationsRecord",
     "SQLAlchemyFileRepository",
     "SQLAlchemyFileSpecificationsRepository",

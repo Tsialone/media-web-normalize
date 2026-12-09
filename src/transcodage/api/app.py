@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi_pagination import add_pagination
 
 from transcodage.api.auth import AuthController
 from transcodage.api.common import WorkerFactory, build_container, register_exception_handlers
@@ -61,5 +62,7 @@ def create_app(
         FilesController(),
     ):
         app.include_router(controller.router)
+
+    add_pagination(app)
 
     return app
