@@ -6,6 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from transcodage.api.common.container import AppContainer
 from transcodage.domain.common import AuthenticationError
 from transcodage.domain.users import User
+from transcodage.infrastructure.persistence import SQLAlchemyStatusRepository
 from transcodage.services.auth import AuthService
 from transcodage.services.files import FileService, FileSpecificationsService
 from transcodage.services.jobs import JobService
@@ -38,6 +39,11 @@ def get_file_specifications_service(
 def get_job_service(container: AppContainer = Depends(get_container)) -> JobService:
     """Fournit le service métier des jobs (métriques de file / worker)."""
     return container.job_service
+
+
+def get_status_repository(container: AppContainer = Depends(get_container)) -> SQLAlchemyStatusRepository:
+    """Fournit le dépôt de lecture du référentiel `statuses`."""
+    return container.statuses
 
 
 def get_current_user(

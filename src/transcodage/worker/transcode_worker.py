@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import replace
-from datetime import datetime, timedelta
 import logging
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 from transcodage.config.settings import PipelineConfig
@@ -15,9 +16,8 @@ from transcodage.domain.common import (
     ResourceLimitError,
     StorageBackend,
 )
-from transcodage.domain.files import FileWriteStore, StoredFile
-from transcodage.domain.jobs import JobStatus, TranscodeJob, WorkerJobStore
-from transcodage.domain.media.models import PartSelection
+from transcodage.domain.files import FileReadStore, FileWriteStore, StoredFile
+from transcodage.domain.jobs import JobStatus, JobTypeCode, TranscodeJob, WorkerJobStore
 from transcodage.infrastructure.media.runner import CommandRunner, SubprocessMediaRunner
 from transcodage.infrastructure.persistence.database import utcnow
 from transcodage.pipeline.normalization import NormalizationPipeline
@@ -35,7 +35,7 @@ class TranscodeWorker:
         storage: StorageBackend,
         runner: CommandRunner | None = None,
         *,
-        file_store: FileWriteStore | None = None,
+        file_store: (FileReadStore | FileWriteStore | None) = None,
         poll_interval_seconds: float = 0.5,
         cleanup_interval_seconds: float = 300.0,
         pipeline_factory: Callable[[PipelineConfig, CommandRunner], NormalizationPipeline]
@@ -105,20 +105,17 @@ class TranscodeWorker:
         self._wake_event.set()
 
     def purge_expired_jobs(self, *, now: datetime | None = None) -> int:
-        """Supprime les entrées SQLite des jobs expirés (et fichiers non gérés par `files`)."""
+        """Supprime les entrées SQLite des jobs expirés."""
         expired_jobs = self._job_store.list_expired_jobs(now=now)
         purged = 0
         for job in expired_jobs:
             try:
-                output_to_delete = job.output_path if job.output_file_id is None else None
-                if job.source_file_id is None or output_to_delete is not None:
-                    self._storage.delete_job_files(job.job_id, output_path=output_to_delete)
                 if self._job_store.delete_job(job.job_id):
                     purged += 1
             except Exception:
                 logger.exception("Failed to purge expired job_id=%s", job.job_id)
         if purged:
-            logger.info("Purged %d expired transcoding job(s)", purged)
+            logger.info("Purged %d expired job(s)", purged)
         return purged
 
     def purge_expired_files(self, *, now: datetime | None = None) -> int:
@@ -151,58 +148,18 @@ class TranscodeWorker:
             return False
 
         logger.info(
-            "Worker claimed job_id=%s user_id=%s source='%s'",
+            "Worker claimed job_id=%s type=%s user_id=%s source_file_id=%s",
             job.job_id,
+            job.job_type_code,
             job.user_id,
-            job.source_filename,
+            job.source_file_id,
         )
         expires_at = utcnow() + timedelta(hours=self._config.job_retention_hours)
         try:
-            job_config = self._build_job_config(job)
-            output_target = self._storage.output_path_for(job.job_id, job.source_filename)
-            parts = PartSelection.parse(job.parts_spec) if job.parts_spec else None
-            pipeline = self._pipeline_factory(job_config, self._runner)
-            progress_cb = self._make_progress_callback(job.job_id)
-
-            result = pipeline.normalize(
-                input_path=job.input_path,
-                output_path=output_target,
-                parts=parts,
-                job_id=job.job_id,
-                cleanup=True,
-                on_progress=progress_cb,
-            )
-
-            output_file_id: str | None = None
-            if self._file_store is not None:
-                file_expires_at = utcnow() + timedelta(hours=self._config.file_retention_hours)
-                output_file = StoredFile.create_output(
-                    file_id=uuid4().hex,
-                    user_id=job.user_id,
-                    original_filename=job.source_filename,
-                    storage_path=result.output_path,
-                    size_bytes=result.output_size_bytes,
-                    source_file_id=job.source_file_id,
-                    expires_at=file_expires_at,
-                )
-                output_file_id = self._file_store.create(output_file).file_id
-
-            self._job_store.mark_completed(
-                job.job_id,
-                output_path=result.output_path,
-                output_file_id=output_file_id,
-                action=result.action.value,
-                output_size_bytes=result.output_size_bytes,
-                web_score_percent=result.output_compatibility.score_percent,
-                expires_at=expires_at,
-            )
-            logger.info(
-                "Worker completed job_id=%s action=%s output_size=%d score=%.1f%%",
-                job.job_id,
-                result.action.value,
-                result.output_size_bytes,
-                result.output_compatibility.score_percent,
-            )
+            if job.job_type_code == JobTypeCode.TRANSCODE.value:
+                self._process_transcode_job(job, expires_at=expires_at)
+            else:
+                raise InvalidMediaError(f"Unsupported job type '{job.job_type_code}'")
         except (CorruptedMediaError, InvalidMediaError, ResourceLimitError) as exc:
             logger.warning("Worker rejected job_id=%s: %s", job.job_id, exc)
             self._job_store.mark_failed(
@@ -212,20 +169,68 @@ class TranscodeWorker:
                 expires_at=expires_at,
             )
         except Exception as exc:
-            logger.exception("Worker failed job_id=%s: %s", job.job_id, exc)
+            logger.exception("Worker failed job_id=%s", job.job_id)
             self._job_store.mark_failed(
                 job.job_id,
                 status=JobStatus.FAILED,
                 error_message=str(exc),
                 expires_at=expires_at,
             )
-        finally:
-            # Conserve les fichiers sources du domaine `files` (gérés par TTL) ;
-            # supprime uniquement les entrées transitoires héritées sans `source_file_id`.
-            if job.source_file_id is None:
-                self._storage.delete_input_dir(job.job_id)
 
         return True
+
+    def _process_transcode_job(self, job: TranscodeJob, *, expires_at: datetime) -> None:
+        if self._file_store is None or job.source_file_id is None:
+            raise InvalidMediaError("Transcode job requires a valid source_file_id and file store")
+
+        source_file = self._file_store.get(job.source_file_id)
+        if source_file is None:
+            raise InvalidMediaError(f"Source file '{job.source_file_id}' not found")
+        input_path = source_file.ensure_video()
+
+        output_file_id = uuid4().hex
+        output_filename = f"{Path(source_file.original_filename).stem or 'video'}.mp4"
+        output_target = self._storage.prepare_file_upload_target(output_file_id, output_filename)
+
+        job_config = self._build_job_config(job)
+        pipeline = self._pipeline_factory(job_config, self._runner)
+        progress_cb = self._make_progress_callback(job.job_id)
+
+        result = pipeline.normalize(
+            input_path=input_path,
+            output_path=output_target,
+            job_id=job.job_id,
+            cleanup=True,
+            on_progress=progress_cb,
+        )
+
+        file_expires_at = utcnow() + timedelta(hours=self._config.file_retention_hours)
+        output_file = StoredFile.create_output(
+            file_id=output_file_id,
+            user_id=job.user_id,
+            original_filename=output_filename,
+            storage_path=result.output_path,
+            size_bytes=result.output_size_bytes,
+            source_file_id=job.source_file_id,
+            expires_at=file_expires_at,
+        )
+        created_output = self._file_store.create(output_file)
+
+        self._job_store.mark_completed(
+            job.job_id,
+            output_file_id=created_output.file_id,
+            action=result.action.value,
+            web_score_percent=result.output_compatibility.score_percent,
+            expires_at=expires_at,
+        )
+        logger.info(
+            "Worker completed job_id=%s output_file_id=%s action=%s output_size=%d score=%.1f%%",
+            job.job_id,
+            created_output.file_id,
+            result.action.value,
+            result.output_size_bytes,
+            result.output_compatibility.score_percent,
+        )
 
     def _build_job_config(self, job: TranscodeJob) -> PipelineConfig:
         """Construit une configuration dédiée aux options du job."""
@@ -235,7 +240,6 @@ class TranscodeWorker:
             processing_device=job.processing_device,
             ffmpeg_preset=job.ffmpeg_preset,
             video_crf=job.video_crf,
-            segment_minutes=job.segment_minutes,
         )
 
     def _make_progress_callback(self, job_id: str) -> Callable[[float, str], None]:
@@ -247,9 +251,8 @@ class TranscodeWorker:
             nonlocal last_percent, last_at
             now = time.monotonic()
             bounded = max(0.0, min(99.0, float(percent)))
-            if last_percent >= 0.0:
-                if (bounded - last_percent) < 2.0 and (now - last_at) < 1.5:
-                    return
+            if last_percent >= 0.0 and (bounded - last_percent) < 2.0 and (now - last_at) < 1.5:
+                return
             last_percent = bounded
             last_at = now
             try:

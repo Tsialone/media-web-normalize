@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from transcodage.domain.files import FileRole, FileStatus, FileType, StoredFile
+from transcodage.domain.files import FileStatus, FileStatusHistoryEntry, FileType, StoredFile
 
 
 class FileUploadInitRequest(BaseModel):
@@ -27,13 +27,12 @@ class FileChunkUploadResponse(BaseModel):
 
 
 class FileResponse(BaseModel):
-    """Représentation HTTP d'un fichier persisté (`upload` ou `output`)."""
+    """Représentation HTTP d'un fichier persisté."""
 
     file_id: str
     user_id: str
     filename: str
     type: FileType
-    role: FileRole
     mime_type: str
     size_bytes: int
     status: FileStatus
@@ -55,7 +54,6 @@ class FileResponse(BaseModel):
             user_id=stored_file.user_id,
             filename=stored_file.original_filename,
             type=stored_file.file_type,
-            role=stored_file.role,
             mime_type=stored_file.mime_type,
             size_bytes=stored_file.size_bytes,
             status=stored_file.status,
@@ -64,4 +62,26 @@ class FileResponse(BaseModel):
             updated_at=stored_file.updated_at,
             expires_at=stored_file.expires_at,
             download_url=download_url,
+        )
+
+
+class FileStatusHistoryResponse(BaseModel):
+    """Représentation HTTP d'une transition historique dans `file_statuses`."""
+
+    file_status_id: str
+    file_id: str
+    status_id: str
+    code: FileStatus
+    label: str
+    changed_at: datetime
+
+    @classmethod
+    def from_domain(cls, entry: FileStatusHistoryEntry) -> FileStatusHistoryResponse:
+        return cls(
+            file_status_id=entry.file_status_id,
+            file_id=entry.file_id,
+            status_id=entry.status_id,
+            code=entry.code,
+            label=entry.label,
+            changed_at=entry.changed_at,
         )

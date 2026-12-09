@@ -15,6 +15,7 @@ from transcodage.api.common import (
 from transcodage.api.files.schemas import (
     FileChunkUploadResponse,
     FileResponse,
+    FileStatusHistoryResponse,
     FileUploadInitRequest,
 )
 from transcodage.api.files.spec_schemas import FileSpecificationsResponse
@@ -59,6 +60,12 @@ class FilesController:
             self.get_file,
             methods=["GET"],
             response_model=HttpResponse[FileResponse],
+        )
+        self.router.add_api_route(
+            "/{file_id}/statuses",
+            self.list_file_statuses,
+            methods=["GET"],
+            response_model=HttpResponse[list[FileStatusHistoryResponse]],
         )
         self.router.add_api_route(
             "/{file_id}/specifications",
@@ -203,6 +210,34 @@ class FilesController:
         return HttpResponse.ok(
             FileResponse.from_domain(file_service.get_owned_file(current_user, file_id)),
             message="File retrieved",
+        )
+
+    def list_file_statuses(
+        self,
+        file_id: str,
+        paginated: bool = Query(default=True),
+        params: Params = Depends(),
+        current_user: User = Depends(get_current_user),
+        file_service: FileService = Depends(get_file_service),
+    ) -> HttpResponse[list[FileStatusHistoryResponse]]:
+        """Retourne l'historique des statuts d'un fichier (`file_statuses`)."""
+        result = file_service.list_file_statuses_paginated(
+            current_user,
+            file_id=file_id,
+            page=params.page,
+            size=params.size,
+            paginated=paginated,
+        )
+        items = [FileStatusHistoryResponse.from_domain(entry) for entry in result.items]
+        if not paginated:
+            return HttpResponse.ok(items, message="File statuses retrieved")
+        return HttpResponse.paginated(
+            items,
+            page=result.page,
+            size=result.size,
+            total=result.total,
+            pages=result.pages,
+            message="File statuses retrieved",
         )
 
     async def get_file_specifications(

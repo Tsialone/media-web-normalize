@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timezone
-import io
-from pathlib import Path
 import tempfile
 import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 
 from transcodage.domain.common import (
     AuthenticationError,
@@ -14,9 +12,9 @@ from transcodage.domain.common import (
     InvalidMediaError,
     JobNotFoundError,
     JobStateConflictError,
-    ResourceLimitError,
-    StorageBackend,
+    StoredFileNotFoundError,
 )
+from transcodage.domain.files import FileStatus, FileType, StoredFile
 from transcodage.domain.jobs import JobParameters, JobStatus, TranscodeJob
 from transcodage.domain.users import User
 from transcodage.infrastructure.security import PasswordHasher, TokenService
@@ -70,90 +68,34 @@ class _InMemoryJobRepo:
             counts[job.status] += 1
         return counts
 
-    def update_upload_bytes(
-        self,
-        job_id: str,
-        input_size_bytes: int,
-        progress_label: str = "Upload en cours",
-    ) -> TranscodeJob:
-        job = self._jobs[job_id]
-        updated = replace(job, input_size_bytes=input_size_bytes, progress_label=progress_label)
-        self._jobs[job_id] = updated
-        return updated
-
-    def mark_upload_committed(self, job_id: str, *, input_size_bytes: int) -> TranscodeJob:
-        job = self._jobs[job_id]
-        updated = replace(
-            job,
-            status=JobStatus.PENDING,
-            input_size_bytes=input_size_bytes,
-            progress_percent=0.0,
-            progress_label="En attente",
-        )
-        self._jobs[job_id] = updated
-        return updated
-
     def delete_job(self, job_id: str) -> bool:
         return self._jobs.pop(job_id, None) is not None
 
 
-class _InMemoryStorage(StorageBackend):
-    """Adaptateur mémoire simulant StorageBackend sans I/O FFmpeg."""
+class _InMemoryFileRepo:
+    """Adaptateur mémoire implémentant FileReadStore."""
 
-    def __init__(self, root: Path, *, max_bytes: int = 1024) -> None:
-        self.root = root
-        self.max_bytes = max_bytes
-        self.deleted_inputs: list[str] = []
-        self.deleted_jobs: list[str] = []
+    def __init__(self) -> None:
+        self._files: dict[str, StoredFile] = {}
 
-    def prepare_upload_target(self, job_id: str, filename: str) -> Path:
-        target = self.root / job_id / filename
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return target
+    def add(self, stored_file: StoredFile) -> StoredFile:
+        self._files[stored_file.file_id] = stored_file
+        return stored_file
 
-    def append_upload_chunk(
+    def get(self, file_id: str) -> StoredFile | None:
+        return self._files.get(file_id)
+
+    def list_by_user(
         self,
-        dest_path: Path,
-        data: bytes,
+        user_id: str,
         *,
-        expected_offset: int | None = None,
-    ) -> int:
-        current = dest_path.stat().st_size if dest_path.is_file() else 0
-        if expected_offset is not None and expected_offset != current:
-            raise JobStateConflictError("Offset mismatch")
-        if current + len(data) > self.max_bytes:
-            raise ResourceLimitError("Too large")
-        with dest_path.open("ab") as handle:
-            handle.write(data)
-        return current + len(data)
-
-    def finalize_upload(self, dest_path: Path) -> tuple[Path, int]:
-        size = dest_path.stat().st_size if dest_path.is_file() else 0
-        if size <= 0:
-            raise InvalidMediaError("Empty upload")
-        return dest_path, size
-
-    def save_upload(self, job_id: str, filename: str, stream) -> tuple[Path, int]:
-        data = stream.read()
-        if not data:
-            raise InvalidMediaError("Empty upload")
-        if len(data) > self.max_bytes:
-            raise ResourceLimitError("Too large")
-        target = self.root / job_id / filename
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        return target, len(data)
-
-    def output_path_for(self, job_id: str, filename: str) -> Path:
-        return self.root / f"{job_id}.mp4"
-
-    def delete_input_dir(self, job_id: str) -> None:
-        self.deleted_inputs.append(job_id)
-
-    def delete_job_files(self, job_id: str, output_path: Path | None = None) -> None:
-        self.deleted_jobs.append(job_id)
-        if output_path is not None:
-            output_path.unlink(missing_ok=True)
+        file_type: FileType | None = None,
+        limit: int = 50,
+    ) -> list[StoredFile]:
+        items = [f for f in self._files.values() if f.user_id == user_id]
+        if file_type is not None:
+            items = [f for f in items if f.file_type == file_type]
+        return items[:limit]
 
 
 class _SpyNotifier:
@@ -173,20 +115,16 @@ class DomainAndServicesUnitTests(unittest.TestCase):
             processing_device="CPU",
             ffmpeg_preset=" faster ",
             video_crf=21,
-            segment_minutes=5,
-            parts_spec="1:2",
         )
         self.assertEqual(params.preferred_audio_lang, "fra")
         self.assertEqual(params.processing_device, "cpu")
         self.assertEqual(params.ffmpeg_preset, "faster")
-        self.assertEqual(params.parts_spec, "1:2")
+        self.assertEqual(params.video_crf, 21)
 
         with self.assertRaises(InvalidMediaError):
             JobParameters(processing_device="tpu")
         with self.assertRaises(InvalidMediaError):
             JobParameters(video_crf=99)
-        with self.assertRaises(InvalidMediaError):
-            JobParameters(parts_spec="invalid-range")
 
         owner = User(
             user_id="u1",
@@ -194,7 +132,7 @@ class DomainAndServicesUnitTests(unittest.TestCase):
             username="owner",
             password_hash="x",
             is_active=True,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         stranger = User(
             user_id="u2",
@@ -202,14 +140,12 @@ class DomainAndServicesUnitTests(unittest.TestCase):
             username="other",
             password_hash="x",
             is_active=True,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         running_job = TranscodeJob(
             job_id="j1",
             user_id=owner.user_id,
-            source_filename="clip.mkv",
-            input_path=Path("in.mkv"),
-            output_path=None,
+            source_file_id="f1",
             status=JobStatus.RUNNING,
         )
         running_job.assert_owned_by(owner)
@@ -217,8 +153,6 @@ class DomainAndServicesUnitTests(unittest.TestCase):
             running_job.assert_owned_by(stranger)
         with self.assertRaises(JobStateConflictError):
             running_job.ensure_deletable()
-        with self.assertRaises(JobStateConflictError):
-            running_job.ensure_downloadable()
 
     def test_auth_service_with_in_memory_ports(self) -> None:
         repo = _InMemoryUserRepo()
@@ -258,69 +192,54 @@ class DomainAndServicesUnitTests(unittest.TestCase):
     def test_job_service_with_in_memory_ports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
+            src_path = root / "movie.mkv"
+            src_path.write_bytes(b"video-data")
+
             repo = _InMemoryJobRepo()
-            storage = _InMemoryStorage(root)
+            file_repo = _InMemoryFileRepo()
             notifier = _SpyNotifier()
             service = JobService(
                 read_store=repo,
                 write_store=repo,
-                storage=storage,
+                file_read_store=file_repo,
                 notifier=notifier,
             )
             user = User.create(email="u@example.com", username="user", password_hash="h")
             other = User.create(email="o@example.com", username="other", password_hash="h")
 
-            job = service.submit_upload(
+            source_file = StoredFile(
+                file_id="f-src-1",
+                user_id=user.user_id,
+                original_filename="movie.mkv",
+                file_type=FileType.VIDEO,
+                mime_type="video/x-matroska",
+                storage_path=src_path,
+                size_bytes=10,
+                status=FileStatus.READY,
+            )
+            file_repo.add(source_file)
+
+            job = service.create_from_file(
                 user,
-                filename="movie.mkv",
-                stream=io.BytesIO(b"video-data"),
+                file_id=source_file.file_id,
                 parameters=JobParameters(preferred_audio_lang="fra"),
             )
             self.assertEqual(notifier.notifications, 1)
+            self.assertEqual(job.source_file_id, "f-src-1")
             self.assertEqual(service.list_user_jobs(user), [job])
+            self.assertEqual(service.queue_metrics()[JobStatus.PENDING], 1)
 
             with self.assertRaises(AuthorizationError):
                 service.get_owned_job(other, job.job_id)
+            with self.assertRaises(AuthorizationError):
+                service.create_from_file(other, file_id=source_file.file_id)
+            with self.assertRaises(StoredFileNotFoundError):
+                service.create_from_file(user, file_id="missing-file")
             with self.assertRaises(JobNotFoundError):
                 service.get_owned_job(user, "missing")
 
-            out_file = root / f"{job.job_id}.mp4"
-            out_file.write_bytes(b"mp4")
-            repo._jobs[job.job_id] = TranscodeJob(
-                job_id=job.job_id,
-                user_id=user.user_id,
-                source_filename="movie.mkv",
-                input_path=job.input_path,
-                output_path=out_file,
-                status=JobStatus.COMPLETED,
-            )
-            path, dl_name = service.get_download_target(user, job.job_id)
-            self.assertEqual(path, out_file)
-            self.assertEqual(dl_name, "movie.mp4")
-
             service.delete_owned_job(user, job.job_id)
-            self.assertIn(job.job_id, storage.deleted_jobs)
-            self.assertFalse(out_file.exists())
-
-            chunk_job = service.init_chunked_upload(
-                user,
-                filename="big_movie.mkv",
-                parameters=JobParameters(processing_device="cpu"),
-            )
-            self.assertEqual(chunk_job.status, JobStatus.UPLOADING)
-            self.assertEqual(notifier.notifications, 1)
-
-            total = service.append_upload_chunk(user, job_id=chunk_job.job_id, data=b"part1-", offset=0)
-            self.assertEqual(total, 6)
-            with self.assertRaises(JobStateConflictError):
-                service.append_upload_chunk(user, job_id=chunk_job.job_id, data=b"bad", offset=99)
-            total = service.append_upload_chunk(user, job_id=chunk_job.job_id, data=b"part2", offset=6)
-            self.assertEqual(total, 11)
-
-            committed = service.commit_chunked_upload(user, job_id=chunk_job.job_id)
-            self.assertEqual(committed.status, JobStatus.PENDING)
-            self.assertEqual(committed.input_size_bytes, 11)
-            self.assertEqual(notifier.notifications, 2)
+            self.assertIsNone(repo.get(job.job_id))
 
 
 if __name__ == "__main__":

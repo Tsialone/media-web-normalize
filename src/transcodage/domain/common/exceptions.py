@@ -51,3 +51,7 @@ class StoredFileNotFoundError(TranscodeError):
 
 class FileStateConflictError(TranscodeError):
     """Levée lorsqu'une opération est incompatible avec l'état ou l'usage du fichier."""
+
+
+class StatusNotFoundError(TranscodeError):
+    """Levée lorsqu'un statut demandé est introuvable."""

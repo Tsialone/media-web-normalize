@@ -1,6 +1,6 @@
 """Domaine métier des jobs de transcodage vidéo."""
 
-from transcodage.domain.jobs.transcodes.entities import JobStatus, TranscodeJob
+from transcodage.domain.jobs.transcodes.entities import JobStatus, JobTypeCode, TranscodeJob
 from transcodage.domain.jobs.transcodes.ports import (
     JobQueueNotifier,
     JobReadStore,
@@ -14,6 +14,7 @@ __all__ = [
     "JobQueueNotifier",
     "JobReadStore",
     "JobStatus",
+    "JobTypeCode",
     "JobWriteStore",
     "TranscodeJob",
     "WorkerJobStore",

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
-from typing import BinaryIO
 from uuid import uuid4
 
 from transcodage.domain.common import (
@@ -26,14 +24,14 @@ logger = logging.getLogger(__name__)
 
 
 class JobService:
-    """Cas d'usage métier de soumission, consultation et suppression des jobs vidéo."""
+    """Cas d'usage métier de soumission, consultation et suppression des jobs asynchrones."""
 
     def __init__(
         self,
         read_store: JobReadStore,
         write_store: JobWriteStore,
-        storage: StorageBackend,
         notifier: JobQueueNotifier,
+        storage: StorageBackend | None = None,
         file_read_store: FileReadStore | None = None,
     ) -> None:
         self._read_store = read_store
@@ -47,9 +45,9 @@ class JobService:
         user: User,
         *,
         file_id: str,
-        parameters: JobParameters,
+        parameters: JobParameters | None = None,
     ) -> TranscodeJob:
-        """Crée un job asynchrone à partir d'un fichier vidéo déjà uploadé (`files`)."""
+        """Crée un job de transcodage à partir d'un fichier vidéo prêt dans `files`."""
         user.ensure_active()
         if self._file_read_store is None:
             raise InvalidMediaError("File store is not configured")
@@ -58,145 +56,24 @@ class JobService:
         if stored_file is None:
             raise StoredFileNotFoundError(f"File '{file_id}' not found")
         stored_file.assert_owned_by(user)
-        input_path = stored_file.ensure_video()
+        stored_file.ensure_video()
 
         job = TranscodeJob.create_pending(
             job_id=uuid4().hex,
             user=user,
-            source_filename=stored_file.original_filename,
-            input_path=input_path,
-            input_size_bytes=stored_file.size_bytes,
-            parameters=parameters,
             source_file_id=stored_file.file_id,
+            parameters=parameters or JobParameters(),
         )
         created = self._write_store.enqueue(job)
         self._notifier.notify()
         logger.info(
-            "Submitted transcoding job_id=%s from file_id=%s for user_id=%s",
+            "Submitted job_id=%s (%s) from file_id=%s for user_id=%s",
             created.job_id,
+            created.job_type_code,
             stored_file.file_id,
             user.user_id,
         )
         return created
-
-    def submit_upload(
-        self,
-        user: User,
-        *,
-        filename: str,
-        stream: BinaryIO,
-        parameters: JobParameters,
-    ) -> TranscodeJob:
-        """Valide les paramètres, sauvegarde le flux uploadé et enfile le job."""
-        user.ensure_active()
-        job_id = uuid4().hex
-        input_path, size_bytes = self._storage.save_upload(job_id, filename, stream)
-        try:
-            job = TranscodeJob.create_pending(
-                job_id=job_id,
-                user=user,
-                source_filename=filename,
-                input_path=input_path,
-                input_size_bytes=size_bytes,
-                parameters=parameters,
-            )
-            created = self._write_store.enqueue(job)
-        except Exception:
-            self._storage.delete_input_dir(job_id)
-            raise
-
-        self._notifier.notify()
-        logger.info("Submitted transcoding job_id=%s for user_id=%s", created.job_id, user.user_id)
-        return created
-
-    def init_chunked_upload(
-        self,
-        user: User,
-        *,
-        filename: str,
-        parameters: JobParameters,
-    ) -> TranscodeJob:
-        """Initialise un job en phase `UPLOADING` sans attendre de binaire."""
-        user.ensure_active()
-        job_id = uuid4().hex
-        input_path = self._storage.prepare_upload_target(job_id, filename)
-        try:
-            job = TranscodeJob.create_uploading(
-                job_id=job_id,
-                user=user,
-                source_filename=filename,
-                input_path=input_path,
-                parameters=parameters,
-            )
-            created = self._write_store.enqueue(job)
-        except Exception:
-            self._storage.delete_input_dir(job_id)
-            raise
-
-        logger.info("Initialized chunked upload job_id=%s for user_id=%s", created.job_id, user.user_id)
-        return created
-
-    def append_upload_chunk(
-        self,
-        user: User,
-        *,
-        job_id: str,
-        data: bytes,
-        offset: int | None = None,
-        refresh_record: bool = True,
-    ) -> int:
-        """Ajoute un morceau binaire sur un job `UPLOADING` appartenant à l'utilisateur."""
-        job = self.get_owned_job(user, job_id)
-        job.ensure_uploadable()
-        return self.write_stream_chunk(
-            job,
-            data,
-            offset=offset,
-            refresh_record=refresh_record,
-        )
-
-    def write_stream_chunk(
-        self,
-        job: TranscodeJob,
-        data: bytes,
-        *,
-        offset: int | None = None,
-        refresh_record: bool = False,
-    ) -> int:
-        """Écrit un bloc déjà autorisé sans repasser par les vérifications DB à chaque chunk."""
-        total_bytes = self._storage.append_upload_chunk(
-            job.input_path,
-            data,
-            expected_offset=offset,
-        )
-        if refresh_record:
-            self._write_store.update_upload_bytes(job.job_id, total_bytes)
-        return total_bytes
-
-    def prepare_owned_upload_target(self, user: User, job_id: str) -> TranscodeJob:
-        """Vérifie propriété et statut `UPLOADING` avant streaming asynchrone."""
-        job = self.get_owned_job(user, job_id)
-        job.ensure_uploadable()
-        return job
-
-    def refresh_upload_bytes(self, job_id: str, total_bytes: int) -> TranscodeJob:
-        """Met à jour la taille reçue après écriture streamée."""
-        return self._write_store.update_upload_bytes(job_id, total_bytes)
-
-    def commit_chunked_upload(self, user: User, *, job_id: str) -> TranscodeJob:
-        """Finalise l'upload chunké/streamé et réveille le worker."""
-        job = self.get_owned_job(user, job_id)
-        job.ensure_uploadable()
-        _, size_bytes = self._storage.finalize_upload(job.input_path)
-        committed = self._write_store.mark_upload_committed(job_id, input_size_bytes=size_bytes)
-        self._notifier.notify()
-        logger.info(
-            "Committed chunked upload job_id=%s (%d bytes) for user_id=%s",
-            job_id,
-            size_bytes,
-            user.user_id,
-        )
-        return committed
 
     def list_user_jobs(self, user: User, *, limit: int = 50) -> list[TranscodeJob]:
         """Liste les jobs appartenant uniquement à l'utilisateur courant."""
@@ -211,20 +88,10 @@ class JobService:
         job.assert_owned_by(user)
         return job
 
-    def get_download_target(self, user: User, job_id: str) -> tuple[Path, str]:
-        """Retourne le chemin disque et le nom de téléchargement d'un job terminé."""
-        job = self.get_owned_job(user, job_id)
-        return job.ensure_downloadable()
-
     def delete_owned_job(self, user: User, job_id: str) -> None:
-        """Supprime un job non actif et nettoie uniquement ses artefacts transitoires."""
+        """Supprime un job non actif."""
         job = self.get_owned_job(user, job_id)
         job.ensure_deletable()
-        if job.source_file_id is None:
-            output_to_delete = job.output_path if job.output_file_id is None else None
-            self._storage.delete_job_files(job.job_id, output_path=output_to_delete)
-        elif job.output_file_id is None and job.output_path is not None:
-            self._storage.delete_job_files(job.job_id, output_path=job.output_path)
         self._write_store.delete_job(job.job_id)
         logger.info("Deleted job_id=%s by user_id=%s", job.job_id, user.user_id)
 

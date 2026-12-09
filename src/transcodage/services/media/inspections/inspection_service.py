@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
 import logging
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
@@ -111,7 +111,7 @@ class MediaInspectionService:
         return self.inspect_path(
             media_path,
             source_filename=stored_file.original_filename,
-            target_kind=stored_file.role.value,
+            target_kind="output" if stored_file.is_output else "upload",
             preferred_audio_lang=preferred_audio_lang,
             full_health_check=full_health_check,
         )
