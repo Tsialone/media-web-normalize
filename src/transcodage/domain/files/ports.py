@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
+from transcodage.domain.common.pagination import PaginatedResult
 from transcodage.domain.files.entities import FileRole, FileType, StoredFile
 from transcodage.domain.files.specifications import FileSpecifications
 
@@ -21,6 +22,17 @@ class FileReadStore(Protocol):
         role: FileRole | None = None,
         limit: int = 50,
     ) -> list[StoredFile]:
+        ...
+
+    def list_by_user_paginated(
+        self,
+        user_id: str,
+        *,
+        file_filter: object | None = None,
+        page: int = 1,
+        size: int = 50,
+        paginated: bool = True,
+    ) -> PaginatedResult[StoredFile]:
         ...
 
 

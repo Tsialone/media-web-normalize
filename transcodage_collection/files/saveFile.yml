@@ -10,7 +10,7 @@ http:
     type: json
     data: |-
       {
-        "filename": "toto.mkv",
+        "filename": "tt.mkv",
         "type": "video",
         "mime_type": "string"
       }

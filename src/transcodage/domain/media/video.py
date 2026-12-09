@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import json
 import logging
 import math
@@ -28,6 +29,7 @@ from transcodage.domain.media.decision import (
     NormalizationPlan,
     NormalizationPlanner,
     NormalizationResult,
+    VideoTransform,
 )
 from transcodage.domain.media.models import HealthReport, MediaProfile, PartSelection
 
@@ -561,6 +563,106 @@ class BaseVideo:
             )
         return output_health, output_matrix
 
+    def _execute_normalization_plan(
+        self,
+        *,
+        target_path: Path,
+        resolved_plan: NormalizationPlan,
+        resolved_profile: MediaProfile | None,
+        progress_label: str | None,
+        video_encoder: str | None,
+        apply_faststart: bool | None,
+        on_progress: Callable[[float, str], None] | None,
+    ) -> None:
+        """Exécute la copie ou la commande FFmpeg pour produire target_path."""
+        from transcodage.infrastructure.media.ffmpeg_builder import FFmpegCommandBuilder
+        from transcodage.infrastructure.media.progress import LogProgressReporter
+
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_output = target_path.with_name(f".{target_path.stem}.tmp_{int(time.time() * 1000)}.mp4")
+
+        logger.info(
+            "Starting normalization for '%s' -> '%s' (action=%s)",
+            self._path,
+            target_path,
+            resolved_plan.action.value,
+        )
+
+        try:
+            if resolved_plan.action == NormalizationAction.COPY_AS_IS:
+                if on_progress is not None:
+                    on_progress(50.0, progress_label or "Copie directe")
+                if target_path.resolve() != self._path.resolve():
+                    shutil.copy2(self._path, temp_output)
+                    shutil.move(str(temp_output), str(target_path))
+                return
+
+            assert resolved_profile is not None
+            builder = FFmpegCommandBuilder(self._config)
+            selected_encoder = (
+                video_encoder
+                if video_encoder is not None
+                else (
+                    builder.resolve_video_encoder(self._runner)
+                    if resolved_plan.requires_video_encode
+                    else "copy"
+                )
+            )
+            ffmpeg_args = builder.build_args(
+                input_path=self._path,
+                output_path=temp_output,
+                profile=resolved_profile,
+                plan=resolved_plan,
+                video_encoder=selected_encoder,
+                apply_faststart=apply_faststart,
+            )
+            logger.debug("Running FFmpeg normalization args: %s", ffmpeg_args)
+            reporter = LogProgressReporter(
+                total_duration_seconds=resolved_profile.container.duration_seconds,
+                label=progress_label or f"Progression ({self._path.name})",
+                on_update=on_progress,
+            )
+            run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
+            if callable(run_with_progress):
+                result = run_with_progress(
+                    ffmpeg_args,
+                    timeout_seconds=self._config.transcode_timeout_seconds,
+                    on_progress=reporter.on_progress,
+                )
+            else:
+                result = self._runner.run_ffmpeg(
+                    ffmpeg_args,
+                    timeout_seconds=self._config.transcode_timeout_seconds,
+                )
+            if result.returncode != 0:
+                details = result.stderr.strip() or f"exit code {result.returncode}"
+                raise TranscodeError(
+                    f"FFmpeg normalization failed for '{self._path}': {details}"
+                )
+            if not temp_output.is_file() or temp_output.stat().st_size <= 0:
+                raise TranscodeError(
+                    f"FFmpeg produced missing or empty output for '{self._path}'"
+                )
+            shutil.move(str(temp_output), str(target_path))
+        finally:
+            if temp_output.exists():
+                temp_output.unlink(missing_ok=True)
+
+    def _build_cfr_fallback_plan(self, plan: NormalizationPlan) -> NormalizationPlan:
+        """Construit un plan de ré-encodage vidéo CFR si une copie vidéo a produit du VFR."""
+        next_action = (
+            NormalizationAction.TRANSCODE_FULL
+            if plan.requires_audio_encode
+            else NormalizationAction.TRANSCODE_VIDEO
+        )
+        return replace(
+            plan,
+            action=next_action,
+            video_transforms=(VideoTransform.CFR_CAP_30FPS, VideoTransform.YUV420P_BT709),
+            apply_faststart=plan.apply_faststart or self._config.web_criteria.require_faststart,
+            reasons=(*plan.reasons, "Fallback ré-encodage vidéo CFR suite à sortie VFR après copie"),
+        )
+
     def normalize(
         self,
         output_path: Path,
@@ -572,9 +674,6 @@ class BaseVideo:
         on_progress: Callable[[float, str], None] | None = None,
     ) -> NormalizationResult:
         """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
-        from transcodage.infrastructure.media.ffmpeg_builder import FFmpegCommandBuilder
-        from transcodage.infrastructure.media.progress import LogProgressReporter
-
         started_at = time.monotonic()
         input_size = self.size_bytes
         target_path = Path(output_path)
@@ -595,78 +694,46 @@ class BaseVideo:
         if resolved_plan.requires_processing and resolved_profile is None:
             resolved_profile = self.extract_profile()
 
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_output = target_path.with_name(f".{target_path.stem}.tmp_{int(time.time() * 1000)}.mp4")
-
-        logger.info(
-            "Starting normalization for '%s' -> '%s' (action=%s)",
-            self._path,
-            target_path,
-            resolved_plan.action.value,
+        self._execute_normalization_plan(
+            target_path=target_path,
+            resolved_plan=resolved_plan,
+            resolved_profile=resolved_profile,
+            progress_label=progress_label,
+            video_encoder=video_encoder,
+            apply_faststart=apply_faststart,
+            on_progress=on_progress,
         )
-
-        try:
-            if resolved_plan.action == NormalizationAction.COPY_AS_IS:
-                if on_progress is not None:
-                    on_progress(50.0, progress_label or "Copie directe")
-                if target_path.resolve() != self._path.resolve():
-                    shutil.copy2(self._path, temp_output)
-                    shutil.move(str(temp_output), str(target_path))
-            else:
-                assert resolved_profile is not None
-                builder = FFmpegCommandBuilder(self._config)
-                selected_encoder = (
-                    video_encoder
-                    if video_encoder is not None
-                    else (
-                        builder.resolve_video_encoder(self._runner)
-                        if resolved_plan.requires_video_encode
-                        else "copy"
-                    )
-                )
-                ffmpeg_args = builder.build_args(
-                    input_path=self._path,
-                    output_path=temp_output,
-                    profile=resolved_profile,
-                    plan=resolved_plan,
-                    video_encoder=selected_encoder,
-                    apply_faststart=apply_faststart,
-                )
-                logger.debug("Running FFmpeg normalization args: %s", ffmpeg_args)
-                reporter = LogProgressReporter(
-                    total_duration_seconds=resolved_profile.container.duration_seconds,
-                    label=progress_label or f"Progression ({self._path.name})",
-                    on_update=on_progress,
-                )
-                run_with_progress = getattr(self._runner, "run_ffmpeg_with_progress", None)
-                if callable(run_with_progress):
-                    result = run_with_progress(
-                        ffmpeg_args,
-                        timeout_seconds=self._config.transcode_timeout_seconds,
-                        on_progress=reporter.on_progress,
-                    )
-                else:
-                    result = self._runner.run_ffmpeg(
-                        ffmpeg_args,
-                        timeout_seconds=self._config.transcode_timeout_seconds,
-                    )
-                if result.returncode != 0:
-                    details = result.stderr.strip() or f"exit code {result.returncode}"
-                    raise TranscodeError(
-                        f"FFmpeg normalization failed for '{self._path}': {details}"
-                    )
-                if not temp_output.is_file() or temp_output.stat().st_size <= 0:
-                    raise TranscodeError(
-                        f"FFmpeg produced missing or empty output for '{self._path}'"
-                    )
-                shutil.move(str(temp_output), str(target_path))
-        finally:
-            if temp_output.exists():
-                temp_output.unlink(missing_ok=True)
 
         if on_progress is not None:
             on_progress(98.0, "Validation MP4 finale")
-        output_health, output_matrix = self._validate_normalized_output(target_path)
+        try:
+            output_health, output_matrix = self._validate_normalized_output(target_path)
+        except TranscodeError as exc:
+            if resolved_plan.requires_video_encode or "['video.cfr']" not in str(exc):
+                raise
+            if resolved_profile is None:
+                resolved_profile = self.extract_profile()
+            resolved_plan = self._build_cfr_fallback_plan(resolved_plan)
+            logger.warning(
+                "Copy/remux output for '%s' failed CFR validation; retrying with video re-encode (%s)",
+                self._path,
+                resolved_plan.action.value,
+            )
+            if target_path.exists() and target_path.resolve() != self._path.resolve():
+                target_path.unlink(missing_ok=True)
+            fallback_encoder = None if video_encoder == "copy" else video_encoder
+            self._execute_normalization_plan(
+                target_path=target_path,
+                resolved_plan=resolved_plan,
+                resolved_profile=resolved_profile,
+                progress_label=progress_label,
+                video_encoder=fallback_encoder,
+                apply_faststart=apply_faststart,
+                on_progress=on_progress,
+            )
+            if on_progress is not None:
+                on_progress(98.0, "Validation MP4 finale")
+            output_health, output_matrix = self._validate_normalized_output(target_path)
         output_size = target_path.stat().st_size
         elapsed = time.monotonic() - started_at
 

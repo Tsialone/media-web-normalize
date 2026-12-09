@@ -8,6 +8,7 @@ from uuid import uuid4
 from transcodage.domain.common import (
     FileStateConflictError,
     InvalidMediaError,
+    PaginatedResult,
     StorageBackend,
     StoredFileNotFoundError,
 )
@@ -143,6 +144,25 @@ class FileService:
             file_type=file_type,
             role=role,
             limit=limit,
+        )
+
+    def list_user_files_paginated(
+        self,
+        user: User,
+        *,
+        file_filter: object | None = None,
+        page: int = 1,
+        size: int = 50,
+        paginated: bool = True,
+    ) -> PaginatedResult[StoredFile]:
+        """Liste et filtre avec pagination optionnelle les fichiers de l'utilisateur."""
+        user.ensure_active()
+        return self._read_store.list_by_user_paginated(
+            user.user_id,
+            file_filter=file_filter,
+            page=page,
+            size=size,
+            paginated=paginated,
         )
 
     def get_owned_file(self, user: User, file_id: str) -> StoredFile:

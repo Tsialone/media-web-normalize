@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/files/8e6905bbc22e4754b35215dc50b5c547/specifications?cache=true"
+  url: "{{baseUrl}}/files/c12dadf81ec34e7ead3997576493e471/specifications?cache=true"
   params:
     - name: cache
       value: "true"

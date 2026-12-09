@@ -65,10 +65,3 @@ class FileResponse(BaseModel):
             expires_at=stored_file.expires_at,
             download_url=download_url,
         )
-
-
-class FileListResponse(BaseModel):
-    """Liste des fichiers appartenant à l'utilisateur authentifié."""
-
-    files: list[FileResponse]
-    total: int

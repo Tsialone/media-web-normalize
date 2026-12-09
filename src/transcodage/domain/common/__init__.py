@@ -15,6 +15,7 @@ from transcodage.domain.common.exceptions import (
     StoredFileNotFoundError,
     TranscodeError,
 )
+from transcodage.domain.common.pagination import PaginatedResult
 from transcodage.domain.common.storage_port import StorageBackend
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "JobNotFoundError",
     "JobStateConflictError",
     "MediaSplitError",
+    "PaginatedResult",
     "ResourceLimitError",
     "StorageBackend",
     "StoredFileNotFoundError",

@@ -3,7 +3,6 @@
 from transcodage.api.files.controller import FilesController
 from transcodage.api.files.schemas import (
     FileChunkUploadResponse,
-    FileListResponse,
     FileResponse,
     FileUploadInitRequest,
 )
@@ -18,7 +17,6 @@ from transcodage.api.files.spec_schemas import (
 __all__ = [
     "CompatibilityMatrixResponse",
     "FileChunkUploadResponse",
-    "FileListResponse",
     "FileResponse",
     "FileSpecificationsResponse",
     "FileUploadInitRequest",
