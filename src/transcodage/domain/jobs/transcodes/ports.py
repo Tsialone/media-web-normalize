@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from typing import Protocol
 
 from transcodage.domain.jobs.transcodes.entities import JobStatus, TranscodeJob
@@ -29,17 +28,6 @@ class JobWriteStore(Protocol):
     def enqueue(self, job: TranscodeJob) -> TranscodeJob:
         ...
 
-    def update_upload_bytes(
-        self,
-        job_id: str,
-        input_size_bytes: int,
-        progress_label: str = "Upload en cours",
-    ) -> TranscodeJob:
-        ...
-
-    def mark_upload_committed(self, job_id: str, *, input_size_bytes: int) -> TranscodeJob:
-        ...
-
     def delete_job(self, job_id: str) -> bool:
         ...
 
@@ -62,12 +50,10 @@ class WorkerJobStore(Protocol):
         self,
         job_id: str,
         *,
-        output_path: Path,
         output_file_id: str | None = None,
-        action: str | None,
-        output_size_bytes: int,
-        web_score_percent: float | None,
-        expires_at: datetime | None,
+        action: str | None = None,
+        web_score_percent: float | None = None,
+        expires_at: datetime | None = None,
     ) -> TranscodeJob:
         ...
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 
 from transcodage.domain.common import StoredFileNotFoundError
 from transcodage.domain.files import (
@@ -77,7 +77,7 @@ class FileSpecificationsService:
         outcome = self._inspection_service.inspect_path(
             media_path,
             source_filename=stored_file.original_filename,
-            target_kind=stored_file.role.value,
+            target_kind="output" if stored_file.is_output else "upload",
             preferred_audio_lang=normalized_lang,
             full_health_check=full_health_check,
         )

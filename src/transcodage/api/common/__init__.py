@@ -8,6 +8,7 @@ from transcodage.api.common.dependencies import (
     get_file_service,
     get_file_specifications_service,
     get_job_service,
+    get_status_repository,
 )
 from transcodage.api.common.exception_handlers import register_exception_handlers
 from transcodage.api.common.responses import HttpResponse, PaginationMeta
@@ -24,5 +25,6 @@ __all__ = [
     "get_file_service",
     "get_file_specifications_service",
     "get_job_service",
+    "get_status_repository",
     "register_exception_handlers",
 ]

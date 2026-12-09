@@ -12,6 +12,7 @@ from transcodage.domain.common.exceptions import (
     JobStateConflictError,
     MediaSplitError,
     ResourceLimitError,
+    StatusNotFoundError,
     StoredFileNotFoundError,
     TranscodeError,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "MediaSplitError",
     "PaginatedResult",
     "ResourceLimitError",
+    "StatusNotFoundError",
     "StorageBackend",
     "StoredFileNotFoundError",
     "TranscodeError",

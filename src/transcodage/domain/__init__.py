@@ -19,7 +19,6 @@ from transcodage.domain.common import (
 )
 from transcodage.domain.files import (
     FileReadStore,
-    FileRole,
     FileSpecifications,
     FileSpecificationsRepository,
     FileStatus,
@@ -76,7 +75,6 @@ __all__ = [
     "CorruptedMediaError",
     "DuplicateUserError",
     "FileReadStore",
-    "FileRole",
     "FileSpecifications",
     "FileSpecificationsRepository",
     "FileStateConflictError",

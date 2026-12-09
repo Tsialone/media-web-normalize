@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import mimetypes
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-import mimetypes
 from pathlib import Path
 
 from transcodage.domain.common.exceptions import (
@@ -92,19 +92,24 @@ class FileType(str, Enum):
         return cls.OTHER, resolved_mime
 
 
-class FileRole(str, Enum):
-    """Origine métier du fichier stocké."""
-
-    UPLOAD = "upload"
-    OUTPUT = "output"
-
-
 class FileStatus(str, Enum):
     """Cycle de vie d'un fichier persisté."""
 
     UPLOADING = "uploading"
     READY = "ready"
     FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class FileStatusHistoryEntry:
+    """Entrée d'historique d'une transition de statut dans `file_statuses`."""
+
+    file_status_id: str
+    file_id: str
+    status_id: str
+    code: FileStatus
+    label: str
+    changed_at: datetime
 
 
 @dataclass(frozen=True)
@@ -115,7 +120,6 @@ class StoredFile:
     user_id: str
     original_filename: str
     file_type: FileType
-    role: FileRole
     mime_type: str
     storage_path: Path
     size_bytes: int = 0
@@ -124,6 +128,11 @@ class StoredFile:
     created_at: datetime | None = None
     updated_at: datetime | None = None
     expires_at: datetime | None = None
+
+    @property
+    def is_output(self) -> bool:
+        """Indique si le fichier est une sortie générée à partir d'un autre fichier."""
+        return self.source_file_id is not None
 
     @classmethod
     def create_uploading(
@@ -149,7 +158,6 @@ class StoredFile:
             user_id=user.user_id,
             original_filename=clean_name,
             file_type=resolved_type,
-            role=FileRole.UPLOAD,
             mime_type=resolved_mime,
             storage_path=storage_path,
             size_bytes=0,
@@ -176,7 +184,6 @@ class StoredFile:
             user_id=user_id,
             original_filename=output_name,
             file_type=FileType.VIDEO,
-            role=FileRole.OUTPUT,
             mime_type="video/mp4",
             storage_path=storage_path,
             size_bytes=size_bytes,

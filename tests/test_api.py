@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -217,7 +217,6 @@ class FastAPIServiceTests(unittest.TestCase):
             )
             file_id = video_file["file_id"]
             self.assertEqual(video_file["type"], "video")
-            self.assertEqual(video_file["role"], "upload")
             self.assertEqual(video_file["status"], "ready")
             self.assertIsNotNone(video_file["expires_at"])
             self.assertEqual(video_file["download_url"], f"/files/{file_id}/download")
@@ -271,11 +270,36 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertEqual(b_list, [])
             self._assert_error_envelope(client.get(f"/files/{file_id}", headers=headers_b), 403)
             self._assert_error_envelope(
+                client.get(f"/files/{file_id}/statuses", headers=headers_b),
+                403,
+            )
+            self._assert_error_envelope(
                 client.get(f"/files/{file_id}/download", headers=headers_b),
                 403,
             )
             self._assert_error_envelope(client.delete(f"/files/{file_id}", headers=headers_b), 403)
             self._assert_error_envelope(client.get("/files/missing-id", headers=headers_a), 404)
+
+            # Historique file_statuses et référentiel statuses
+            file_hist = self._assert_success_envelope(
+                client.get(f"/files/{file_id}/statuses?paginated=false", headers=headers_a),
+                200,
+            )
+            self.assertEqual([entry["code"] for entry in file_hist], ["uploading", "ready"])
+
+            statuses_files = self._assert_success_envelope(
+                client.get("/statuses?entity_name=files&paginated=false", headers=headers_a),
+                200,
+            )
+            self.assertEqual({s["code"] for s in statuses_files}, {"uploading", "ready", "failed"})
+            ready_status = next(s for s in statuses_files if s["code"] == "ready")
+            self.assertRegex(ready_status["status_id"], r"^[0-9a-f]{32}$")
+            st_detail = self._assert_success_envelope(
+                client.get(f"/statuses/{ready_status['status_id']}", headers=headers_a),
+                200,
+            )
+            self.assertEqual(st_detail["code"], "ready")
+            self._assert_error_envelope(client.get("/statuses/missing-status", headers=headers_a), 404)
 
             # Téléchargement complet & HTTP Range pour A
             full_dl = client.get(f"/files/{file_id}/download", headers=headers_a)

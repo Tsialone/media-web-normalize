@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from datetime import timedelta
 import logging
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,7 +14,7 @@ from transcodage.domain.common import (
 )
 from transcodage.domain.files import (
     FileReadStore,
-    FileRole,
+    FileStatusHistoryEntry,
     FileType,
     FileWriteStore,
     StoredFile,
@@ -134,7 +134,6 @@ class FileService:
         user: User,
         *,
         file_type: FileType | None = None,
-        role: FileRole | None = None,
         limit: int = 50,
     ) -> list[StoredFile]:
         """Liste les fichiers appartenant à l'utilisateur authentifié."""
@@ -142,7 +141,6 @@ class FileService:
         return self._read_store.list_by_user(
             user.user_id,
             file_type=file_type,
-            role=role,
             limit=limit,
         )
 
@@ -160,6 +158,24 @@ class FileService:
         return self._read_store.list_by_user_paginated(
             user.user_id,
             file_filter=file_filter,
+            page=page,
+            size=size,
+            paginated=paginated,
+        )
+
+    def list_file_statuses_paginated(
+        self,
+        user: User,
+        *,
+        file_id: str,
+        page: int = 1,
+        size: int = 50,
+        paginated: bool = True,
+    ) -> PaginatedResult[FileStatusHistoryEntry]:
+        """Retourne l'historique des statuts d'un fichier appartenant à l'utilisateur."""
+        self.get_owned_file(user, file_id)
+        return self._read_store.list_status_history_paginated(
+            file_id,
             page=page,
             size=size,
             paginated=paginated,

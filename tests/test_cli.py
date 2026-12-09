@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from contextlib import redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 _ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -19,8 +19,8 @@ if str(_ROOT_DIR) not in sys.path:
 if str(_ROOT_DIR / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT_DIR / "src"))
 
-from main import TranscodeCLI  # noqa: E402
-from transcodage import (  # noqa: E402
+from main import TranscodeCLI
+from transcodage import (
     CommandResult,
     InspectionPipeline,
     PipelineConfig,
@@ -328,7 +328,22 @@ class TranscodeCLITests(unittest.TestCase):
             }
         finally:
             con.close()
-        self.assertEqual(tables, {"alembic_version", "file_specifications", "files", "jobs", "users"})
+        self.assertEqual(
+            tables,
+            {
+                "alembic_version",
+                "file_specifications",
+                "file_statuses",
+                "file_types",
+                "files",
+                "job_statuses",
+                "job_types",
+                "jobs",
+                "statuses",
+                "transcode_jobs",
+                "users",
+            },
+        )
 
         captured: list[tuple[PipelineConfig, str, int, bool]] = []
         serve_cli = TranscodeCLI(

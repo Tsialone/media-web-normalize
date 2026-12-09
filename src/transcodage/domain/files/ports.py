@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Protocol
 
 from transcodage.domain.common.pagination import PaginatedResult
-from transcodage.domain.files.entities import FileRole, FileType, StoredFile
+from transcodage.domain.files.entities import FileStatusHistoryEntry, FileType, StoredFile
 from transcodage.domain.files.specifications import FileSpecifications
 
 
@@ -19,7 +19,6 @@ class FileReadStore(Protocol):
         user_id: str,
         *,
         file_type: FileType | None = None,
-        role: FileRole | None = None,
         limit: int = 50,
     ) -> list[StoredFile]:
         ...
@@ -33,6 +32,16 @@ class FileReadStore(Protocol):
         size: int = 50,
         paginated: bool = True,
     ) -> PaginatedResult[StoredFile]:
+        ...
+
+    def list_status_history_paginated(
+        self,
+        file_id: str,
+        *,
+        page: int = 1,
+        size: int = 50,
+        paginated: bool = True,
+    ) -> PaginatedResult[FileStatusHistoryEntry]:
         ...
 
 

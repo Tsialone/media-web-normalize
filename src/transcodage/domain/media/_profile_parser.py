@@ -344,6 +344,9 @@ class MediaProfileParser:
     def _detect_vfr(r_fps: float, avg_fps: float) -> bool:
         if r_fps <= 0 or avg_fps <= 0:
             return False
+        # ffprobe rapporte parfois r_frame_rate = 2 * avg_frame_rate sur H.264 (horloge field/VUI)
+        if abs((r_fps / avg_fps) - 2.0) <= 0.02:
+            return False
         relative_diff = abs(r_fps - avg_fps) / max(r_fps, avg_fps)
         return relative_diff > 0.02
 

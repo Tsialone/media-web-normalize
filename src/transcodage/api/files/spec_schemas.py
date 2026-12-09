@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from transcodage.domain.files import FileRole, FileType
+from transcodage.domain.files import FileType
 from transcodage.domain.media import (
     AudioStreamInfo,
     CompatibilityLevel,
@@ -286,7 +286,6 @@ class FileSpecificationsResponse(BaseModel):
     file_id: str
     filename: str
     type: FileType
-    role: FileRole
     cached: bool
     preferred_audio_lang: str | None = None
     health_check_mode: str
@@ -304,7 +303,6 @@ class FileSpecificationsResponse(BaseModel):
             file_id=specs.file_id,
             filename=result.file.original_filename,
             type=result.file.file_type,
-            role=result.file.role,
             cached=result.cached,
             preferred_audio_lang=specs.preferred_audio_lang,
             health_check_mode=specs.health_check_mode,

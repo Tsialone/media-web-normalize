@@ -1,0 +1,24 @@
+info:
+  name: getStatuses
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/statuses?paginated=false"
+  params:
+    - name: paginated
+      value: "false"
+      type: query
+    - name: entity_name
+      value: files
+      type: query
+      disabled: true
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

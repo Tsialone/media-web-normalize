@@ -10,6 +10,7 @@ from fastapi_pagination import add_pagination
 from transcodage.api.auth import AuthController
 from transcodage.api.common import WorkerFactory, build_container, register_exception_handlers
 from transcodage.api.files import FilesController
+from transcodage.api.statuses import StatusesController
 from transcodage.api.system import SystemController
 from transcodage.config.settings import PipelineConfig
 from transcodage.infrastructure.media import CommandRunner
@@ -60,6 +61,7 @@ def create_app(
         SystemController(),
         AuthController(),
         FilesController(),
+        StatusesController(),
     ):
         app.include_router(controller.router)
 

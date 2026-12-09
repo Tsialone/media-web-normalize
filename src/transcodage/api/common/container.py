@@ -11,6 +11,7 @@ from transcodage.infrastructure.persistence import (
     SQLAlchemyFileRepository,
     SQLAlchemyFileSpecificationsRepository,
     SQLAlchemyJobRepository,
+    SQLAlchemyStatusRepository,
     SQLAlchemyUserRepository,
 )
 from transcodage.infrastructure.security import PasswordHasher, TokenService
@@ -38,6 +39,7 @@ class AppContainer:
     files: SQLAlchemyFileRepository
     file_specifications: SQLAlchemyFileSpecificationsRepository
     jobs: SQLAlchemyJobRepository
+    statuses: SQLAlchemyStatusRepository
     worker: TranscodeWorker
     auth_service: AuthService
     file_service: FileService
@@ -59,6 +61,7 @@ def build_container(
     files = SQLAlchemyFileRepository(db)
     file_specifications = SQLAlchemyFileSpecificationsRepository(db)
     jobs = SQLAlchemyJobRepository(db)
+    statuses = SQLAlchemyStatusRepository(db)
     hasher = PasswordHasher()
     tokens = TokenService(config.jwt_secret_key, config.jwt_expire_minutes)
     resolved_runner = runner or SubprocessMediaRunner()
@@ -114,6 +117,7 @@ def build_container(
         files=files,
         file_specifications=file_specifications,
         jobs=jobs,
+        statuses=statuses,
         worker=worker,
         auth_service=auth_service,
         file_service=file_service,

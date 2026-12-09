@@ -336,6 +336,31 @@ class BaseVideoExtractProfileUnitTests(unittest.TestCase):
         self.assertEqual(multi_profile.subtitle_streams[1].category, SubtitleCategory.BITMAP)
         self.assertTrue(multi_profile.subtitle_streams[1].is_forced)
 
+    def test_detect_vfr_ignores_double_r_frame_rate_from_h264_timing(self) -> None:
+        mp4_path = self.root / "double_r_fps.mp4"
+        mp4_path.write_bytes(b"mp4-data")
+        payload = json.dumps(
+            {
+                "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "120.0", "size": "1000"},
+                "streams": [
+                    {
+                        "index": 0,
+                        "codec_type": "video",
+                        "codec_name": "h264",
+                        "width": 1920,
+                        "height": 804,
+                        "pix_fmt": "yuv420p",
+                        "r_frame_rate": "48/1",
+                        "avg_frame_rate": "17616250/734013",
+                    }
+                ],
+            }
+        )
+        runner = FakeExtractRunner({str(mp4_path): CommandResult(returncode=0, stdout=payload, stderr="")})
+        profile = SourceVideo(mp4_path, self.config, runner).extract_profile()
+        self.assertFalse(profile.video.is_vfr)
+        self.assertAlmostEqual(profile.video.fps, 24.0, places=3)
+
 
 @unittest.skipUnless(
     shutil.which("ffmpeg") and shutil.which("ffprobe"),

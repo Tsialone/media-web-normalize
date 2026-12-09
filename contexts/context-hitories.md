@@ -1,3 +1,29 @@
+# 2026-12-09 13:03 — Conventions API (`HttpResponse` + libs) & Lois SQL normalisées
+
+## 1. Objectif principal
+Standardiser l'API REST FastAPI autour d'une enveloppe unique et de bibliothèques conventionnelles (`fastapi-pagination`, `fastapi-filter`), puis normaliser la couche `jobs` en vrai modèle relationnel extensible (`job_types` → `jobs` ← `transcode_jobs`) avant d'exposer les endpoints de transcodage.
+
+## 2. Faits, lois et contraintes établis
+- **Règle de travail stricte** : **toujours énoncer le problème et la solution avant de modifier ou d'écrire quoi que ce soit.**
+- **Lois SQL / Modélisation (strictes)** :
+  - **Zéro dénormalisation / pas de JSON blob** : modèle relationnel 3NF avec vraies tables et clés étrangères (`job_types` → `jobs` ← `transcode_jobs`, et demain `rclone_upload_jobs` etc.).
+  - **Convention PK obligatoire** : toute clé primaire doit être nommée **`<entité>_id`** (ex. `job_type_id`, `job_id`, `user_id`, `file_id`, `status_id` — jamais `code` en PK ; `code` est une colonne `UNIQUE`).
+  - **PK `BIGINT` + `uuid` unique obligatoire** : en base, toute PK `<entité>_id` est un **`BIGINT` auto-incrémenté** (jamais un UUID/string en PK) et chaque entité possède une colonne dédiée **`uuid` (`UNIQUE NOT NULL`)** pour l'exposition externe (URLs/API/JWT).
+  - **Historique de statuts** : table `statuses` (`entity_name`, `code`, `label`) + tables `[entity_name]_statuses` (`file_statuses`, `job_statuses`).
+- **Conventions API (`HttpResponse`)** :
+  - Format unique : `{"status": "success"|"error", "code": int, "message": str, "data": ..., "meta": ...|null, "error": str|null}`.
+  - Pas de double imbrication sur les collections (`data: [...]` directement, jamais `data: {"files": [...]}`) ; `DELETE` retourne `200 OK` avec `HttpResponse` sans `data` (`data: null`).
+  - `GET /files` utilise `fastapi-pagination` + `fastapi-filter` (`?page=`, `?size=`, `?type=`, `?search=`, `?order_by=`) avec support `?paginated=false`.
+
+## 3. État actuel
+- `HttpResponse` (`status`, `code`, `message`, `data`, `meta`, `error`) + `fastapi-pagination` + `fastapi-filter` opérationnels (**101/101 tests `OK`**).
+
+## 4. Prochaines étapes
+- Normaliser `jobs` (`job_types` avec `job_type_id` PK + `code` UNIQUE → `jobs` ← `transcode_jobs`), retirer les anciennes colonnes/méthodes d'upload HTTP de `jobs`.
+- Exposer ensuite les endpoints de transcodage autour de `file_id`.
+
+---
+
 # 2026-12-08 15:25 — Batch Kaggle / rclone & règles de validation
 
 ## 1. Objectif principal

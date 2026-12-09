@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import io
-from pathlib import Path
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import inspect, text
 
@@ -17,7 +17,6 @@ from transcodage.domain.common import (
     ResourceLimitError,
 )
 from transcodage.domain.files import (
-    FileRole,
     FileSpecifications,
     FileStatus,
     FileType,
@@ -126,7 +125,7 @@ class AuthServicesTestCase(unittest.TestCase):
 
     def test_token_service_valid_expired_and_tampered(self) -> None:
         tokens = TokenService(secret_key="test-secret-key", expire_minutes=15)
-        now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
         token = tokens.create_access_token(user_id="user-1", email="a@example.com", now=now)
 
         claims = tokens.decode_access_token(token, now=now + timedelta(minutes=5))
@@ -161,11 +160,39 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
 
         inspector = inspect(db.engine)
         tables = set(inspector.get_table_names())
-        self.assertEqual(tables, {"alembic_version", "file_specifications", "files", "jobs", "users"})
+        self.assertEqual(
+            tables,
+            {
+                "alembic_version",
+                "file_specifications",
+                "file_statuses",
+                "file_types",
+                "files",
+                "job_statuses",
+                "job_types",
+                "jobs",
+                "statuses",
+                "transcode_jobs",
+                "users",
+            },
+        )
 
         with db.session_scope() as session:
             version = session.scalar(text("SELECT version_num FROM alembic_version"))
-        self.assertEqual(version, "0003_file_specifications")
+        self.assertEqual(version, "0008_bigint_pk_and_uuid")
+        for tbl, pk_col in (
+            ("users", "user_id"),
+            ("statuses", "status_id"),
+            ("file_types", "file_type_id"),
+            ("files", "file_id"),
+            ("file_statuses", "file_status_id"),
+            ("job_types", "job_type_id"),
+            ("jobs", "job_id"),
+            ("job_statuses", "job_status_id"),
+        ):
+            cols = {c["name"]: c for c in inspector.get_columns(tbl)}
+            self.assertIn("uuid", cols)
+            self.assertIn("INT", str(cols[pk_col]["type"]).upper())
 
     def test_user_repository_crud_and_uniqueness(self) -> None:
         _, db = self._create_migrated_db()
@@ -177,12 +204,12 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
             username="AliceDev",
             password_hash="scrypt$00$00",
             is_active=True,
-            created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+            created_at=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
         )
         created = repo.create_user(user)
         self.assertEqual(created.email, "alice@example.com")
         self.assertEqual(created.username, "alicedev")
-        self.assertEqual(created.created_at.tzinfo, timezone.utc)
+        self.assertEqual(created.created_at.tzinfo, UTC)
 
         self.assertEqual(repo.get_by_email("ALICE@EXAMPLE.COM"), created)
         self.assertEqual(repo.get_by_username("ALICEDEV"), created)
@@ -197,7 +224,7 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
                     username="other",
                     password_hash="scrypt$00$00",
                     is_active=True,
-                    created_at=datetime(2026, 12, 1, 12, 1, tzinfo=timezone.utc),
+                    created_at=datetime(2026, 12, 1, 12, 1, tzinfo=UTC),
                 )
             )
 
@@ -209,13 +236,14 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
                     username="AliceDev",
                     password_hash="scrypt$00$00",
                     is_active=True,
-                    created_at=datetime(2026, 12, 1, 12, 2, tzinfo=timezone.utc),
+                    created_at=datetime(2026, 12, 1, 12, 2, tzinfo=UTC),
                 )
             )
 
     def test_job_repository_queue_lifecycle_recovery_and_ttl(self) -> None:
         tmp_path, db = self._create_migrated_db()
         users = SQLAlchemyUserRepository(db)
+        files = SQLAlchemyFileRepository(db)
         jobs = SQLAlchemyJobRepository(db)
 
         for uid in ("usr-a", "usr-b"):
@@ -226,19 +254,45 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
                     username=uid,
                     password_hash="scrypt$00$00",
                     is_active=True,
-                    created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+                    created_at=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
                 )
             )
 
-        t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        t0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        files.create(
+            StoredFile(
+                file_id="src-1",
+                user_id="usr-a",
+                original_filename="first.mkv",
+                file_type=FileType.VIDEO,
+                mime_type="video/x-matroska",
+                storage_path=tmp_path / "first.mkv",
+                size_bytes=1024,
+                status=FileStatus.READY,
+                created_at=t0,
+                updated_at=t0,
+            )
+        )
+        files.create(
+            StoredFile(
+                file_id="src-2",
+                user_id="usr-b",
+                original_filename="second.mkv",
+                file_type=FileType.VIDEO,
+                mime_type="video/x-matroska",
+                storage_path=tmp_path / "second.mkv",
+                size_bytes=2048,
+                status=FileStatus.READY,
+                created_at=t0,
+                updated_at=t0,
+            )
+        )
+
         job1 = TranscodeJob(
             job_id="job-1",
             user_id="usr-a",
-            source_filename="first.mkv",
-            input_path=tmp_path / "first.mkv",
-            output_path=None,
+            source_file_id="src-1",
             status=JobStatus.PENDING,
-            input_size_bytes=1024,
             preferred_audio_lang="fra",
             processing_device="cpu",
             created_at=t0,
@@ -247,11 +301,8 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
         job2 = TranscodeJob(
             job_id="job-2",
             user_id="usr-b",
-            source_filename="second.mkv",
-            input_path=tmp_path / "second.mkv",
-            output_path=None,
+            source_file_id="src-2",
             status=JobStatus.PENDING,
-            input_size_bytes=2048,
             created_at=t0 + timedelta(seconds=10),
             updated_at=t0 + timedelta(seconds=10),
         )
@@ -280,16 +331,30 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
         self.assertEqual(reclaimed.job_id, "job-1")
 
         out_path = tmp_path / "first_job-1.mp4"
+        files.create(
+            StoredFile(
+                file_id="out-1",
+                user_id="usr-a",
+                original_filename="first.mp4",
+                file_type=FileType.VIDEO,
+                mime_type="video/mp4",
+                storage_path=out_path,
+                size_bytes=900,
+                status=FileStatus.READY,
+                source_file_id="src-1",
+                created_at=t0,
+                updated_at=t0,
+            )
+        )
         completed = jobs.mark_completed(
             "job-1",
-            output_path=out_path,
+            output_file_id="out-1",
             action="direct-stream",
-            output_size_bytes=900,
             web_score_percent=100.0,
             expires_at=t0 + timedelta(hours=1),
         )
         self.assertEqual(completed.status, JobStatus.COMPLETED)
-        self.assertEqual(completed.output_path, out_path)
+        self.assertEqual(completed.output_file_id, "out-1")
         self.assertEqual(completed.progress_percent, 100.0)
 
         claimed2 = jobs.claim_next_pending()
@@ -332,11 +397,11 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
                 username="filesuser",
                 password_hash="scrypt$00$00",
                 is_active=True,
-                created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+                created_at=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
             )
         )
 
-        t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        t0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
         vid = StoredFile.create_uploading(
             file_id="file-vid",
             user=user,
@@ -363,7 +428,7 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
         ready_img = files.mark_ready("file-img", size_bytes=256, expires_at=t0 + timedelta(hours=10))
         self.assertEqual(ready_img.file_type, FileType.IMAGE)
 
-        only_videos = files.list_by_user("usr-files", file_type=FileType.VIDEO, role=FileRole.UPLOAD)
+        only_videos = files.list_by_user("usr-files", file_type=FileType.VIDEO)
         self.assertEqual([item.file_id for item in only_videos], ["file-vid"])
 
         expired = files.list_expired_files(now=t0 + timedelta(hours=2))
@@ -385,7 +450,7 @@ class AlembicAndRepositoriesTestCase(unittest.TestCase):
                 username="specsuser",
                 password_hash="scrypt$00$00",
                 is_active=True,
-                created_at=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+                created_at=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
             )
         )
         stored = files.create(

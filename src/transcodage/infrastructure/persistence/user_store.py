@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 class SQLAlchemyUserRepository:
-    """Dépôt persistant des utilisateurs basé sur SQLAlchemy."""
+    """Dépôt persistant des utilisateurs basé sur SQLAlchemy (PK BIGINT + uuid UNIQUE)."""
 
     def __init__(self, db: DatabaseManager) -> None:
         """Initialise le dépôt utilisateur avec le gestionnaire SQLAlchemy."""
@@ -24,7 +24,7 @@ class SQLAlchemyUserRepository:
         normalized_email = user.email.strip().lower()
         normalized_username = user.username.strip().lower()
         record = UserRecord(
-            user_id=user.user_id,
+            uuid=user.user_id,
             email=normalized_email,
             username=normalized_username,
             password_hash=user.password_hash,
@@ -59,16 +59,16 @@ class SQLAlchemyUserRepository:
             return self._to_domain(record) if record is not None else None
 
     def get_by_id(self, user_id: str) -> User | None:
-        """Recherche un utilisateur par identifiant unique."""
+        """Recherche un utilisateur par son `uuid` externe."""
         with self._db.session_scope() as session:
-            record = session.get(UserRecord, user_id)
+            record = session.scalar(select(UserRecord).where(UserRecord.uuid == user_id))
             return self._to_domain(record) if record is not None else None
 
     @staticmethod
     def _to_domain(record: UserRecord) -> User:
         """Convertit une ligne ORM en entité domaine `User`."""
         return User(
-            user_id=record.user_id,
+            user_id=record.uuid,
             email=record.email,
             username=record.username,
             password_hash=record.password_hash,
