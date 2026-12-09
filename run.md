@@ -173,7 +173,31 @@ Pour les exemples complets `curl` / PowerShell (`/auth/register`, `/auth/login`,
 
 ---
 
-## 5. Lancer tous les tests du projet
+## 5. Batch Google Drive / Kaggle (`scripts/kaggle_batch.py`)
+
+Exécution séquentielle (1 vidéo à la fois) depuis Google Drive via `rclone` et `main.py normalize`, sans jamais supprimer les originaux :
+
+```bash
+python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4"
+```
+
+Reprise et gestion des erreurs (via `.log_<nom_dossier_source>` et `state` synchronisés dans `--upload-dir`) :
+- **Retenter uniquement les vidéos en échec (`[error]`)** :
+  ```bash
+  python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4" --only-errors
+  ```
+- **Tout relancer en incluant aussi les anciens échecs** :
+  ```bash
+  python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4" --retry-failed
+  ```
+- **Prévisualiser la file sans télécharger ni transcoder** :
+  ```bash
+  python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4" --only-errors --dry-run
+  ```
+
+---
+
+## 6. Lancer tous les tests du projet
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
