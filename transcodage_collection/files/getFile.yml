@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/files/8e6905bbc22e4754b35215dc50b5c547/download"
+  url: "{{baseUrl}}/files/0f799b971b204a968fb3e4dd0c1ba7fa"
   auth: inherit
 
 settings:

@@ -43,6 +43,28 @@ class FastAPIServiceTests(unittest.TestCase):
             ffmpeg_preset="ultrafast",
         )
 
+    def _assert_success_envelope(self, response, expected_code: int = 200):
+        self.assertEqual(response.status_code, expected_code, msg=response.text)
+        body = response.json()
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(body["code"], expected_code)
+        self.assertIsInstance(body["message"], str)
+        self.assertTrue(len(body["message"]) > 0)
+        self.assertIsNone(body["error"])
+        return body["data"]
+
+    def _assert_error_envelope(self, response, expected_code: int):
+        self.assertEqual(response.status_code, expected_code, msg=response.text)
+        body = response.json()
+        self.assertEqual(body["status"], "error")
+        self.assertEqual(body["code"], expected_code)
+        self.assertIsInstance(body["message"], str)
+        self.assertTrue(len(body["message"]) > 0)
+        self.assertIsNone(body["data"])
+        self.assertIsInstance(body["error"], str)
+        self.assertTrue(len(body["error"]) > 0)
+        return body["error"]
+
     def _register_and_login(
         self,
         client: TestClient,
@@ -55,14 +77,15 @@ class FastAPIServiceTests(unittest.TestCase):
             "/auth/register",
             json={"email": email, "username": username, "password": password},
         )
-        self.assertEqual(reg.status_code, 201, msg=reg.text)
+        reg_data = self._assert_success_envelope(reg, 201)
+        self.assertEqual(reg_data["email"], email)
 
         login = client.post(
             "/auth/login",
             json={"email": email, "password": password},
         )
-        self.assertEqual(login.status_code, 200, msg=login.text)
-        token = login.json()["access_token"]
+        login_data = self._assert_success_envelope(login, 200)
+        token = login_data["access_token"]
         return {"Authorization": f"Bearer {token}"}
 
     def _upload_file(
@@ -82,19 +105,18 @@ class FastAPIServiceTests(unittest.TestCase):
             init_body["mime_type"] = mime_type
 
         init_res = client.post("/files", headers=headers, json=init_body)
-        self.assertEqual(init_res.status_code, 201, msg=init_res.text)
-        file_id = init_res.json()["file_id"]
+        init_data = self._assert_success_envelope(init_res, 201)
+        file_id = init_data["file_id"]
 
         chunk_res = client.put(
             f"/files/{file_id}/chunks?offset=0",
             headers={**headers, "Content-Type": "application/octet-stream"},
             content=payload,
         )
-        self.assertEqual(chunk_res.status_code, 200, msg=chunk_res.text)
+        self._assert_success_envelope(chunk_res, 200)
 
         commit_res = client.post(f"/files/{file_id}/commit", headers=headers)
-        self.assertEqual(commit_res.status_code, 200, msg=commit_res.text)
-        return commit_res.json()
+        return self._assert_success_envelope(commit_res, 200)
 
     def test_auth_lifecycle_and_removed_endpoints(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -103,13 +125,13 @@ class FastAPIServiceTests(unittest.TestCase):
 
         with TestClient(app) as client:
             health = client.get("/health")
-            self.assertEqual(health.status_code, 200)
-            self.assertTrue(health.json()["worker_running"])
+            health_data = self._assert_success_envelope(health, 200)
+            self.assertTrue(health_data["worker_running"])
 
-            self.assertEqual(client.get("/auth/me").status_code, 401)
-            self.assertEqual(client.get("/files").status_code, 401)
-            self.assertEqual(
-                client.get("/auth/me", headers={"Authorization": "Bearer bad.token.here"}).status_code,
+            self._assert_error_envelope(client.get("/auth/me"), 401)
+            self._assert_error_envelope(client.get("/files"), 401)
+            self._assert_error_envelope(
+                client.get("/auth/me", headers={"Authorization": "Bearer bad.token.here"}),
                 401,
             )
 
@@ -123,25 +145,37 @@ class FastAPIServiceTests(unittest.TestCase):
                 "/auth/register",
                 json={"email": "alice@example.com", "username": "alice2", "password": "password-123"},
             )
-            self.assertEqual(dup.status_code, 409)
+            self._assert_error_envelope(dup, 409)
+
+            bad_validation = client.post(
+                "/auth/register",
+                json={"email": "bob@example.com"},
+            )
+            self._assert_error_envelope(bad_validation, 422)
 
             bad_login = client.post(
                 "/auth/login",
                 json={"email": "alice@example.com", "password": "wrong-password"},
             )
-            self.assertEqual(bad_login.status_code, 401)
+            self._assert_error_envelope(bad_login, 401)
 
             me = client.get("/auth/me", headers=headers)
-            self.assertEqual(me.status_code, 200)
-            self.assertEqual(me.json()["email"], "alice@example.com")
-            self.assertEqual(me.json()["username"], "alice")
+            me_data = self._assert_success_envelope(me, 200)
+            self.assertEqual(me_data["email"], "alice@example.com")
+            self.assertEqual(me_data["username"], "alice")
 
             # Les anciens endpoints transcode-jobs et media-inspections sont supprimés de l'API HTTP
-            self.assertEqual(client.get("/jobs/transcodes", headers=headers).status_code, 404)
-            self.assertEqual(client.post("/jobs/transcodes", headers=headers, json={"file_id": "x"}).status_code, 404)
-            self.assertEqual(client.post("/files/x/inspections", headers=headers).status_code, 404)
-            self.assertEqual(client.post("/files/x/inspections/health", headers=headers).status_code, 404)
-            self.assertEqual(client.post("/media/inspections", headers=headers).status_code, 404)
+            self._assert_error_envelope(client.get("/jobs/transcodes", headers=headers), 404)
+            self._assert_error_envelope(
+                client.post("/jobs/transcodes", headers=headers, json={"file_id": "x"}),
+                404,
+            )
+            self._assert_error_envelope(client.post("/files/x/inspections", headers=headers), 404)
+            self._assert_error_envelope(
+                client.post("/files/x/inspections/health", headers=headers),
+                404,
+            )
+            self._assert_error_envelope(client.post("/media/inspections", headers=headers), 404)
 
     def test_file_upload_types_isolation_range_download_and_delete(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -188,22 +222,60 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertIsNotNone(video_file["expires_at"])
             self.assertEqual(video_file["download_url"], f"/files/{file_id}/download")
 
-            # Filtrage par type
+            # Filtrage par type, recherche et pagination (`fastapi-filter` + `fastapi-pagination`)
             vid_list = client.get("/files?type=video", headers=headers_a)
-            self.assertEqual(vid_list.status_code, 200)
-            self.assertEqual(vid_list.json()["total"], 1)
-            self.assertEqual(vid_list.json()["files"][0]["file_id"], file_id)
+            vid_data = self._assert_success_envelope(vid_list, 200)
+            self.assertEqual(len(vid_data), 1)
+            self.assertEqual(vid_data[0]["file_id"], file_id)
+            self.assertEqual(vid_list.json()["meta"]["total"], 1)
+
+            search_list = client.get("/files?search=poster", headers=headers_a)
+            search_data = self._assert_success_envelope(search_list, 200)
+            self.assertEqual(len(search_data), 1)
+            self.assertEqual(search_data[0]["filename"], "poster.png")
+
+            page1 = client.get("/files?page=1&size=1&order_by=original_filename", headers=headers_a)
+            page1_data = self._assert_success_envelope(page1, 200)
+            page1_meta = page1.json()["meta"]
+            self.assertEqual(len(page1_data), 1)
+            self.assertEqual(page1_data[0]["filename"], "demo_clip.mkv")
+            self.assertEqual(page1_meta["total"], 2)
+            self.assertEqual(page1_meta["pages"], 2)
+            self.assertTrue(page1_meta["has_next"])
+            self.assertFalse(page1_meta["has_prev"])
+
+            page2 = client.get("/files?page=2&size=1&order_by=original_filename", headers=headers_a)
+            page2_data = self._assert_success_envelope(page2, 200)
+            page2_meta = page2.json()["meta"]
+            self.assertEqual(len(page2_data), 1)
+            self.assertEqual(page2_data[0]["filename"], "poster.png")
+            self.assertFalse(page2_meta["has_next"])
+            self.assertTrue(page2_meta["has_prev"])
 
             all_list = client.get("/files", headers=headers_a)
-            self.assertEqual(all_list.status_code, 200)
-            self.assertEqual(all_list.json()["total"], 2)
+            all_data = self._assert_success_envelope(all_list, 200)
+            self.assertEqual(len(all_data), 2)
+            self.assertEqual(all_list.json()["meta"]["total"], 2)
+
+            unpaginated = client.get(
+                "/files?paginated=false&order_by=original_filename",
+                headers=headers_a,
+            )
+            unpaginated_data = self._assert_success_envelope(unpaginated, 200)
+            self.assertEqual(len(unpaginated_data), 2)
+            self.assertEqual(unpaginated_data[0]["filename"], "demo_clip.mkv")
+            self.assertIsNone(unpaginated.json()["meta"])
 
             # Isolation stricte utilisateur B
-            self.assertEqual(client.get("/files", headers=headers_b).json()["total"], 0)
-            self.assertEqual(client.get(f"/files/{file_id}", headers=headers_b).status_code, 403)
-            self.assertEqual(client.get(f"/files/{file_id}/download", headers=headers_b).status_code, 403)
-            self.assertEqual(client.delete(f"/files/{file_id}", headers=headers_b).status_code, 403)
-            self.assertEqual(client.get("/files/missing-id", headers=headers_a).status_code, 404)
+            b_list = self._assert_success_envelope(client.get("/files", headers=headers_b), 200)
+            self.assertEqual(b_list, [])
+            self._assert_error_envelope(client.get(f"/files/{file_id}", headers=headers_b), 403)
+            self._assert_error_envelope(
+                client.get(f"/files/{file_id}/download", headers=headers_b),
+                403,
+            )
+            self._assert_error_envelope(client.delete(f"/files/{file_id}", headers=headers_b), 403)
+            self._assert_error_envelope(client.get("/files/missing-id", headers=headers_a), 404)
 
             # Téléchargement complet & HTTP Range pour A
             full_dl = client.get(f"/files/{file_id}/download", headers=headers_a)
@@ -217,9 +289,12 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertEqual(range_dl.status_code, 206)
             self.assertEqual(range_dl.content, b"0123456789")
 
-            # Suppression par A
-            self.assertEqual(client.delete(f"/files/{file_id}", headers=headers_a).status_code, 204)
-            self.assertEqual(client.get(f"/files/{file_id}", headers=headers_a).status_code, 404)
+            # Suppression par A -> HttpResponse sans data (200)
+            deleted = client.delete(f"/files/{file_id}", headers=headers_a)
+            deleted_data = self._assert_success_envelope(deleted, 200)
+            self.assertIsNone(deleted_data)
+            self.assertEqual(deleted.json()["message"], "File deleted")
+            self._assert_error_envelope(client.get(f"/files/{file_id}", headers=headers_a), 404)
 
     def test_httponly_cookie_auth_logout_and_cors_for_react(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -290,9 +365,9 @@ class FastAPIServiceTests(unittest.TestCase):
             self.assertEqual(stream_range.content, b"01234")
 
             logout = client.post("/auth/logout")
-            self.assertEqual(logout.status_code, 200)
-            self.assertTrue(logout.json()["logged_out"])
-            self.assertEqual(client.get("/auth/me").status_code, 401)
+            logout_data = self._assert_success_envelope(logout, 200)
+            self.assertTrue(logout_data["logged_out"])
+            self._assert_error_envelope(client.get("/auth/me"), 401)
 
     def test_chunked_streaming_upload_init_chunks_commit_and_overflow(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -312,17 +387,17 @@ class FastAPIServiceTests(unittest.TestCase):
                 headers=headers,
                 json={"filename": "huge_movie.mkv", "type": "video"},
             )
-            self.assertEqual(init_res.status_code, 201, msg=init_res.text)
-            file_id = init_res.json()["file_id"]
-            self.assertEqual(init_res.json()["status"], "uploading")
+            init_data = self._assert_success_envelope(init_res, 201)
+            file_id = init_data["file_id"]
+            self.assertEqual(init_data["status"], "uploading")
 
             # Commit vide refusé (400) et téléchargement avant commit refusé (409)
-            self.assertEqual(
-                client.post(f"/files/{file_id}/commit", headers=headers).status_code,
+            self._assert_error_envelope(
+                client.post(f"/files/{file_id}/commit", headers=headers),
                 400,
             )
-            self.assertEqual(
-                client.get(f"/files/{file_id}/download", headers=headers).status_code,
+            self._assert_error_envelope(
+                client.get(f"/files/{file_id}/download", headers=headers),
                 409,
             )
 
@@ -332,28 +407,28 @@ class FastAPIServiceTests(unittest.TestCase):
                 headers={**headers, "Content-Type": "application/octet-stream"},
                 content=b"chunk-one-",
             )
-            self.assertEqual(c1.status_code, 200, msg=c1.text)
-            self.assertEqual(c1.json()["received_bytes"], 10)
+            c1_data = self._assert_success_envelope(c1, 200)
+            self.assertEqual(c1_data["received_bytes"], 10)
 
             bad_offset = client.put(
                 f"/files/{file_id}/chunks?offset=999",
                 headers={**headers, "Content-Type": "application/octet-stream"},
                 content=b"ignored",
             )
-            self.assertEqual(bad_offset.status_code, 409)
+            self._assert_error_envelope(bad_offset, 409)
 
             c2 = client.put(
                 f"/files/{file_id}/chunks?offset=10",
                 headers={**headers, "Content-Type": "application/octet-stream"},
                 content=b"chunk-two",
             )
-            self.assertEqual(c2.status_code, 200)
-            self.assertEqual(c2.json()["received_bytes"], 19)
+            c2_data = self._assert_success_envelope(c2, 200)
+            self.assertEqual(c2_data["received_bytes"], 19)
 
             commit_res = client.post(f"/files/{file_id}/commit", headers=headers)
-            self.assertEqual(commit_res.status_code, 200, msg=commit_res.text)
-            self.assertEqual(commit_res.json()["status"], "ready")
-            self.assertEqual(commit_res.json()["size_bytes"], 19)
+            commit_data = self._assert_success_envelope(commit_res, 200)
+            self.assertEqual(commit_data["status"], "ready")
+            self.assertEqual(commit_data["size_bytes"], 19)
 
             # Aucun chunk autorisé après commit (409)
             after_commit = client.put(
@@ -361,7 +436,7 @@ class FastAPIServiceTests(unittest.TestCase):
                 headers=headers,
                 content=b"extra",
             )
-            self.assertEqual(after_commit.status_code, 409)
+            self._assert_error_envelope(after_commit, 409)
 
             # Dépassement taille max (1 Mo) sur un nouvel upload chunké -> 413
             init_big = client.post(
@@ -369,13 +444,13 @@ class FastAPIServiceTests(unittest.TestCase):
                 headers=headers,
                 json={"filename": "too_big.mkv"},
             )
-            big_id = init_big.json()["file_id"]
+            big_id = self._assert_success_envelope(init_big, 201)["file_id"]
             overflow = client.put(
                 f"/files/{big_id}/chunks",
                 headers=headers,
                 content=b"x" * (1024 * 1024 + 64),
             )
-            self.assertEqual(overflow.status_code, 413)
+            self._assert_error_envelope(overflow, 413)
 
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"),
@@ -442,8 +517,8 @@ class FastAPIServiceTests(unittest.TestCase):
                 filename="cover.png",
                 payload=b"\x89PNG\r\n\x1a\nfake",
             )
-            self.assertEqual(
-                client.get(f"/files/{image['file_id']}/specifications", headers=headers).status_code,
+            self._assert_error_envelope(
+                client.get(f"/files/{image['file_id']}/specifications", headers=headers),
                 400,
             )
 
@@ -452,11 +527,12 @@ class FastAPIServiceTests(unittest.TestCase):
                 headers=headers,
                 json={"filename": "not_ready.mkv"},
             )
-            self.assertEqual(
+            pending_id = self._assert_success_envelope(pending_init, 201)["file_id"]
+            self._assert_error_envelope(
                 client.get(
-                    f"/files/{pending_init.json()['file_id']}/specifications",
+                    f"/files/{pending_id}/specifications",
                     headers=headers,
-                ).status_code,
+                ),
                 409,
             )
 
@@ -470,15 +546,14 @@ class FastAPIServiceTests(unittest.TestCase):
             file_id = uploaded["file_id"]
             self.assertEqual(runner.calls, 0)
 
-            self.assertEqual(
-                client.get(f"/files/{file_id}/specifications", headers=headers_other).status_code,
+            self._assert_error_envelope(
+                client.get(f"/files/{file_id}/specifications", headers=headers_other),
                 403,
             )
 
             # 1er GET : calcule via FFmpeg/FFprobe et stocke en base (`cached: False`)
             first = client.get(f"/files/{file_id}/specifications", headers=headers)
-            self.assertEqual(first.status_code, 200, msg=first.text)
-            first_body = first.json()
+            first_body = self._assert_success_envelope(first, 200)
             self.assertFalse(first_body["cached"])
             self.assertTrue(first_body["health"]["is_healthy"])
             self.assertEqual(first_body["profile"]["video"]["codec_name"], "h264")
@@ -489,17 +564,16 @@ class FastAPIServiceTests(unittest.TestCase):
 
             # 2e GET : lit directement la DB sans AUCUN appel FFmpeg/FFprobe (`cached: True`)
             second = client.get(f"/files/{file_id}/specifications", headers=headers)
-            self.assertEqual(second.status_code, 200, msg=second.text)
-            second_body = second.json()
+            second_body = self._assert_success_envelope(second, 200)
             self.assertTrue(second_body["cached"])
             self.assertEqual(runner.calls, calls_after_first)
             self.assertEqual(second_body["normalization_plan"], first_body["normalization_plan"])
 
             # Changement de langue (`?lang=fra`) : recalcule et met à jour le cache DB
             with_lang = client.get(f"/files/{file_id}/specifications?lang=fra", headers=headers)
-            self.assertEqual(with_lang.status_code, 200, msg=with_lang.text)
-            self.assertFalse(with_lang.json()["cached"])
-            self.assertEqual(with_lang.json()["preferred_audio_lang"], "fra")
+            with_lang_body = self._assert_success_envelope(with_lang, 200)
+            self.assertFalse(with_lang_body["cached"])
+            self.assertEqual(with_lang_body["preferred_audio_lang"], "fra")
             calls_after_lang = runner.calls
             self.assertGreater(calls_after_lang, calls_after_first)
 
@@ -508,8 +582,8 @@ class FastAPIServiceTests(unittest.TestCase):
                 f"/files/{file_id}/specifications?lang=fra",
                 headers=headers,
             )
-            self.assertEqual(with_lang_cached.status_code, 200)
-            self.assertTrue(with_lang_cached.json()["cached"])
+            with_lang_cached_body = self._assert_success_envelope(with_lang_cached, 200)
+            self.assertTrue(with_lang_cached_body["cached"])
             self.assertEqual(runner.calls, calls_after_lang)
 
             # `?cache=false` contourne le cache et met à jour la base
@@ -517,8 +591,8 @@ class FastAPIServiceTests(unittest.TestCase):
                 f"/files/{file_id}/specifications?lang=fra&cache=false",
                 headers=headers,
             )
-            self.assertEqual(bypassed.status_code, 200)
-            self.assertFalse(bypassed.json()["cached"])
+            bypassed_body = self._assert_success_envelope(bypassed, 200)
+            self.assertFalse(bypassed_body["cached"])
             self.assertGreater(runner.calls, calls_after_lang)
             calls_after_bypass = runner.calls
 
@@ -527,8 +601,8 @@ class FastAPIServiceTests(unittest.TestCase):
                 f"/files/{file_id}/specifications?lang=fra&cache=true",
                 headers=headers,
             )
-            self.assertEqual(cached_again.status_code, 200)
-            self.assertTrue(cached_again.json()["cached"])
+            cached_again_body = self._assert_success_envelope(cached_again, 200)
+            self.assertTrue(cached_again_body["cached"])
             self.assertEqual(runner.calls, calls_after_bypass)
 
 

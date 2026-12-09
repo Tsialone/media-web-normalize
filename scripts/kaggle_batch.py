@@ -618,7 +618,8 @@ class KaggleDriveBatchRunner:
         self._executor([*self._rclone_base_args(), "copyto", str(self._log_file), remote_log])
 
     def _record_status(self, entry: DriveVideoEntry, status: str, detail: str = "") -> None:
-        clean_detail = " ".join(detail.splitlines()).strip()[:500]
+        normalized_detail = " ".join(detail.splitlines()).strip()
+        clean_detail = normalized_detail[-500:] if len(normalized_detail) > 500 else normalized_detail
         if status == "ok":
             self._error_log.pop(entry.rel_path, None)
             self._success_log[entry.rel_path] = (

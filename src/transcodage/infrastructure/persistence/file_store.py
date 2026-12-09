@@ -4,9 +4,12 @@ from datetime import datetime
 from pathlib import Path
 import threading
 
+from fastapi_pagination import Params
+from fastapi_pagination.ext.sqlalchemy import paginate
 from sqlalchemy import delete, select
 
 from transcodage.domain.common.exceptions import FileStateConflictError, StoredFileNotFoundError
+from transcodage.domain.common.pagination import PaginatedResult
 from transcodage.domain.files import FileRole, FileStatus, FileType, StoredFile
 from transcodage.infrastructure.persistence.database import (
     DatabaseManager,
@@ -121,6 +124,50 @@ class SQLAlchemyFileRepository:
             ).limit(limit)
             records = session.scalars(stmt).all()
             return [self._to_domain(record) for record in records]
+
+    def list_by_user_paginated(
+        self,
+        user_id: str,
+        *,
+        file_filter: object | None = None,
+        page: int = 1,
+        size: int = 50,
+        paginated: bool = True,
+    ) -> PaginatedResult[StoredFile]:
+        """Pagine et filtre les fichiers via `fastapi-pagination` et `fastapi-filter`."""
+        with self._db.session_scope() as session:
+            stmt = select(StoredFileRecord).where(StoredFileRecord.user_id == user_id)
+            if file_filter is not None and hasattr(file_filter, "filter") and hasattr(file_filter, "sort"):
+                stmt = file_filter.filter(stmt)
+                stmt = file_filter.sort(stmt)
+            else:
+                stmt = stmt.order_by(
+                    StoredFileRecord.created_at.desc(),
+                    StoredFileRecord.file_id.desc(),
+                )
+            if not paginated:
+                items = [self._to_domain(record) for record in session.scalars(stmt).all()]
+                total = len(items)
+                return PaginatedResult(
+                    items=items,
+                    total=total,
+                    page=1,
+                    size=total or 1,
+                    pages=1 if total else 0,
+                )
+            page_result = paginate(
+                session,
+                stmt,
+                params=Params(page=page, size=size),
+                transformer=lambda records: [self._to_domain(record) for record in records],
+            )
+            return PaginatedResult(
+                items=list(page_result.items),
+                total=int(page_result.total or 0),
+                page=int(page_result.page or page),
+                size=int(page_result.size or size),
+                pages=int(page_result.pages or 0),
+            )
 
     def list_expired_files(self, *, now: datetime | None = None) -> list[StoredFile]:
         """Retourne les fichiers ayant dépassé leur TTL."""

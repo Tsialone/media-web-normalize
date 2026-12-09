@@ -422,6 +422,37 @@ class KaggleBatchTests(unittest.TestCase):
             self.assertIn("--stats", call)
             self.assertIn("--stats-one-line", call)
 
+    def test_error_log_keeps_tail_when_stderr_exceeds_500_chars(self) -> None:
+        long_info = "2026-12-09 08:47:55 | INFO | " + ("x" * 600)
+        tail_error = "Erreur : Normalized output did not satisfy required web criteria: ['video.cfr']"
+
+        class _LongFailExecutor(_FakeExecutor):
+            def __call__(self, cmd):
+                if len(cmd) >= 3 and cmd[2] == "normalize":
+                    self.commands.append(list(cmd))
+                    return CommandOutput(returncode=1, stdout="", stderr=f"{long_info}\n{tail_error}")
+                return super().__call__(cmd)
+
+        executor = _LongFailExecutor(source_items=[{"Path": "film.mkv", "Size": 1000}])
+        config = BatchConfig(
+            remote="gdrive",
+            source_dir="src",
+            upload_dir="dst",
+            work_dir=self.work_dir,
+            log_file=self.log_file,
+            rclone_conf=self.conf_file,
+        )
+        runner = KaggleDriveBatchRunner(
+            config,
+            executor=executor,
+            disk_free_fn=lambda _: 50 * 1024 * 1024 * 1024,
+            log_fn=lambda _: None,
+        )
+        summary = runner.run()
+        self.assertEqual(summary.failed, 1)
+        log_text = self.log_file.read_text(encoding="utf-8")
+        self.assertIn(tail_error, log_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import shutil
 import sys
 import tempfile
@@ -202,6 +203,7 @@ class FFmpegCommandBuilderUnitTests(unittest.TestCase):
         self.assertIn("-cq", nvenc_args)
         self.assertNotIn("-crf", nvenc_args)
         self.assertNotIn("+faststart", nvenc_args)
+        self.assertIn("fps=fps=30", nvenc_args[nvenc_args.index("-vf") + 1])
 
         qsv_args = self.builder.build_args(
             input_path=Path("in.mkv"),
@@ -558,6 +560,104 @@ class NormalizationIntegrationTests(unittest.TestCase):
         self.assertEqual(result.action, NormalizationAction.TRANSCODE_AUDIO)
         self.assertTrue(result.output_health.is_healthy)
         self.assertEqual(result.output_health.errors, ())
+        self.assertTrue(result.output_compatibility.required_passed)
+
+    def test_normalize_falls_back_to_video_encode_when_copy_fails_cfr(self) -> None:
+        src_mkv = self.root / "copy_vfr.mkv"
+        src_mkv.write_bytes(b"fake-mkv")
+        out_mp4 = self.root / "copy_vfr.mp4"
+
+        class _FakeCopyToCfrRunner:
+            def __init__(self) -> None:
+                self.ffmpeg_calls: list[list[str]] = []
+                self._out_probe_calls = 0
+
+            def run_ffprobe(self, args: list[str], timeout_seconds: int = 30) -> CommandResult:
+                target = args[-1]
+                if target == str(out_mp4):
+                    self._out_probe_calls += 1
+                    # 1er passage (health + profile après -c:v copy): VFR; 2e passage: CFR
+                    is_first_out = self._out_probe_calls <= 2
+                    r_fps = "1000/1" if is_first_out else "24/1"
+                    payload = {
+                        "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "2.0", "size": "1000"},
+                        "streams": [
+                            {
+                                "index": 0,
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 1920,
+                                "height": 1080,
+                                "pix_fmt": "yuv420p",
+                                "r_frame_rate": r_fps,
+                                "avg_frame_rate": "24/1",
+                                "color_primaries": "bt709",
+                                "color_range": "tv",
+                            },
+                            {
+                                "index": 1,
+                                "codec_type": "audio",
+                                "codec_name": "aac",
+                                "sample_rate": "48000",
+                                "channels": 2,
+                                "tags": {"language": "fra"},
+                            },
+                        ],
+                    }
+                    return CommandResult(returncode=0, stdout=json.dumps(payload), stderr="")
+
+                in_payload = {
+                    "format": {"format_name": "matroska,webm", "duration": "2.0", "size": "1000"},
+                    "streams": [
+                        {
+                            "index": 0,
+                            "codec_type": "video",
+                            "codec_name": "h264",
+                            "width": 1920,
+                            "height": 1080,
+                            "pix_fmt": "yuv420p",
+                            "r_frame_rate": "24/1",
+                            "avg_frame_rate": "24/1",
+                        },
+                        {
+                            "index": 1,
+                            "codec_type": "audio",
+                            "codec_name": "ac3",
+                            "sample_rate": "48000",
+                            "channels": 6,
+                            "tags": {"language": "fra"},
+                        },
+                    ],
+                }
+                return CommandResult(returncode=0, stdout=json.dumps(in_payload), stderr="")
+
+            def run_ffmpeg(self, args: list[str], timeout_seconds: int = 120) -> CommandResult:
+                if args[-2:] == ["-", "-"] or args[-3:] == ["-f", "null", "-"]:
+                    return CommandResult(returncode=0, stdout="", stderr="")
+                self.ffmpeg_calls.append(list(args))
+                Path(args[-1]).write_bytes(b"\x00\x00\x00\x18ftypmp42moovmdat")
+                return CommandResult(returncode=0, stdout="", stderr="")
+
+        runner = _FakeCopyToCfrRunner()
+        config = PipelineConfig(default_output_dir=self.root / "outputs", processing_device="cpu")
+        plan = NormalizationPlan(
+            action=NormalizationAction.TRANSCODE_AUDIO,
+            reasons=("AC3 5.1",),
+            selected_video_index=0,
+            selected_audio_index=1,
+            selected_audio_language="fra",
+            audio_transforms=(AudioTransform.AAC_ENCODE, AudioTransform.DOWNMIX_STEREO),
+            apply_faststart=True,
+        )
+        profile = SourceVideo(src_mkv, config, runner).extract_profile()
+        result = SourceVideo(src_mkv, config, runner).normalize(out_mp4, plan=plan, profile=profile)
+
+        self.assertEqual(len(runner.ffmpeg_calls), 2)
+        self.assertIn("-c:v", runner.ffmpeg_calls[0])
+        self.assertEqual(runner.ffmpeg_calls[0][runner.ffmpeg_calls[0].index("-c:v") + 1], "copy")
+        self.assertEqual(runner.ffmpeg_calls[1][runner.ffmpeg_calls[1].index("-c:v") + 1], "libx264")
+        self.assertIn("fps=fps=24", runner.ffmpeg_calls[1][runner.ffmpeg_calls[1].index("-vf") + 1])
+        self.assertEqual(result.action, NormalizationAction.TRANSCODE_FULL)
         self.assertTrue(result.output_compatibility.required_passed)
 
 

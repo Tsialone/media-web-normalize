@@ -177,8 +177,8 @@ class FFmpegCommandBuilder:
         if VideoTransform.SQUARE_SAR in transforms or needs_scale:
             stages.append("setsar=1")
 
-        if VideoTransform.CFR_CAP_30FPS in transforms:
-            stages.append(f"fps=fps={self._format_fps(target_fps)}")
+        # Toujours imposer le filtre fps= lors d'un ré-encodage vidéo pour garantir un CFR strict
+        stages.append(f"fps=fps={self._format_fps(target_fps)}")
 
         stages.append("setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
         stages.append("format=yuv420p")
