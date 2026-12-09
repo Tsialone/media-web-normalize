@@ -188,3 +188,6 @@ cython_debug/
 
 /storage/files
 *.db
+storage/transcodage.db
+storage/transcodage.db-shm
+storage/transcodage.db-wal
