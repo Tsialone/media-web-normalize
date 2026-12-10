@@ -1,0 +1,365 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<project name="Sqlite" database="Sqlite" id="f023951c-ad37-4229-af1c-a0635702b3f5" >
+	<schema name="Default" >
+		<table name="alembic_version" >
+			<column name="version_num" type="TEXT" length="32" mandatory="y" />
+			<index name="alembic_version_pkc" unique="PRIMARY_KEY" >
+				<column name="version_num" />
+			</index>
+		</table>
+		<table name="file_specifications" >
+			<column name="file_id" type="INTEGER" mandatory="y" />
+			<column name="user_id" type="INTEGER" mandatory="y" />
+			<column name="is_healthy" type="NUMERIC" mandatory="y" />
+			<column name="has_video_stream" type="NUMERIC" mandatory="y" />
+			<column name="web_score_percent" type="FLOAT" />
+			<column name="compatibility_level" type="TEXT" length="32" />
+			<column name="recommended_action" type="TEXT" length="32" mandatory="y" />
+			<column name="preferred_audio_lang" type="TEXT" length="16" />
+			<column name="health_check_mode" type="TEXT" length="16" mandatory="y" />
+			<column name="payload_json" type="TEXT" mandatory="y" />
+			<column name="computed_at" type="DATETIME" mandatory="y" />
+			<column name="updated_at" type="DATETIME" mandatory="y" />
+			<index name="pk_file_specifications" unique="PRIMARY_KEY" >
+				<column name="file_id" />
+			</index>
+			<index name="ix_file_specifications_user_id" unique="NORMAL" >
+				<column name="user_id" />
+			</index>
+			<index name="ix_file_specifications_action" unique="NORMAL" >
+				<column name="recommended_action" />
+			</index>
+			<fk name="fk_file_specifications" to_schema="Default" to_table="files" delete_action="cascade" options="" >
+				<fk_column name="file_id" pk="file_id" />
+			</fk>
+			<fk name="fk_file_specifications_0" to_schema="Default" to_table="users" delete_action="cascade" options="" >
+				<fk_column name="user_id" pk="user_id" />
+			</fk>
+		</table>
+		<table name="file_statuses" >
+			<column name="file_status_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="file_id" type="INTEGER" mandatory="y" />
+			<column name="status_id" type="INTEGER" mandatory="y" />
+			<column name="changed_at" type="DATETIME" mandatory="y" />
+			<index name="pk_file_statuses" unique="PRIMARY_KEY" >
+				<column name="file_status_id" />
+			</index>
+			<index name="ix_file_statuses_file_changed" unique="NORMAL" >
+				<column name="file_id" />
+				<column name="changed_at" />
+			</index>
+			<index name="ix_file_statuses_status_id" unique="NORMAL" >
+				<column name="status_id" />
+			</index>
+			<index name="ix_file_statuses_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+			<fk name="fk_file_statuses" to_schema="Default" to_table="files" delete_action="cascade" >
+				<fk_column name="file_id" pk="file_id" />
+			</fk>
+			<fk name="fk_file_statuses_0" to_schema="Default" to_table="statuses" delete_action="restrict" >
+				<fk_column name="status_id" pk="status_id" />
+			</fk>
+		</table>
+		<table name="file_types" >
+			<column name="file_type_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="code" type="TEXT" length="32" mandatory="y" />
+			<column name="label" type="TEXT" length="128" mandatory="y" />
+			<column name="created_at" type="DATETIME" mandatory="y" />
+			<index name="pk_file_types" unique="PRIMARY_KEY" >
+				<column name="file_type_id" />
+			</index>
+			<index name="ix_file_types_code" unique="UNIQUE_INDEX" >
+				<column name="code" />
+			</index>
+			<index name="ix_file_types_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+		</table>
+		<table name="files" >
+			<column name="file_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="user_id" type="INTEGER" mandatory="y" />
+			<column name="original_filename" type="TEXT" length="255" mandatory="y" />
+			<column name="mime_type" type="TEXT" length="128" mandatory="y" />
+			<column name="storage_path" type="TEXT" mandatory="y" />
+			<column name="size_bytes" type="INTEGER" mandatory="y" />
+			<column name="source_file_id" type="INTEGER" />
+			<column name="created_at" type="DATETIME" mandatory="y" />
+			<column name="file_type_id" type="INTEGER" mandatory="y" />
+			<column name="updated_at" type="DATETIME" mandatory="y" />
+			<column name="status_id" type="INTEGER" mandatory="y" />
+			<column name="expires_at" type="DATETIME" />
+			<index name="pk_files" unique="PRIMARY_KEY" >
+				<column name="file_id" />
+			</index>
+			<index name="ix_files_user_created" unique="NORMAL" >
+				<column name="user_id" />
+				<column name="created_at" />
+			</index>
+			<index name="ix_files_expires_at" unique="NORMAL" >
+				<column name="expires_at" />
+			</index>
+			<index name="ix_files_user_type" unique="NORMAL" >
+				<column name="user_id" />
+				<column name="file_type_id" />
+			</index>
+			<index name="ix_files_status_id" unique="NORMAL" >
+				<column name="status_id" />
+			</index>
+			<index name="ix_files_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+			<fk name="fk_files" to_schema="Default" to_table="users" delete_action="cascade" options="" >
+				<fk_column name="user_id" pk="user_id" />
+			</fk>
+			<fk name="fk_files_0" to_schema="Default" to_table="files" delete_action="setNull" options="" >
+				<fk_column name="source_file_id" pk="file_id" />
+			</fk>
+			<fk name="fk_files_file_type_id" to_schema="Default" to_table="file_types" delete_action="restrict" options="" >
+				<fk_column name="file_type_id" pk="file_type_id" />
+			</fk>
+			<fk name="fk_files_status_id" to_schema="Default" to_table="statuses" delete_action="restrict" options="" >
+				<fk_column name="status_id" pk="status_id" />
+			</fk>
+		</table>
+		<table name="job_statuses" >
+			<column name="job_status_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="job_id" type="INTEGER" mandatory="y" />
+			<column name="status_id" type="INTEGER" mandatory="y" />
+			<column name="changed_at" type="DATETIME" mandatory="y" />
+			<index name="pk_job_statuses" unique="PRIMARY_KEY" >
+				<column name="job_status_id" />
+			</index>
+			<index name="ix_job_statuses_job_changed" unique="NORMAL" >
+				<column name="job_id" />
+				<column name="changed_at" />
+			</index>
+			<index name="ix_job_statuses_status_id" unique="NORMAL" >
+				<column name="status_id" />
+			</index>
+			<index name="ix_job_statuses_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+			<fk name="fk_job_statuses" to_schema="Default" to_table="jobs" delete_action="cascade" >
+				<fk_column name="job_id" pk="job_id" />
+			</fk>
+			<fk name="fk_job_statuses_0" to_schema="Default" to_table="statuses" delete_action="restrict" >
+				<fk_column name="status_id" pk="status_id" />
+			</fk>
+		</table>
+		<table name="job_types" >
+			<column name="job_type_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="code" type="TEXT" length="32" mandatory="y" />
+			<column name="label" type="TEXT" length="64" mandatory="y" />
+			<column name="description" type="TEXT" />
+			<column name="is_active" type="NUMERIC" mandatory="y" />
+			<column name="created_at" type="DATETIME" mandatory="y" />
+			<index name="pk_job_types" unique="PRIMARY_KEY" >
+				<column name="job_type_id" />
+			</index>
+			<index name="ix_job_types_code" unique="UNIQUE_INDEX" >
+				<column name="code" />
+			</index>
+			<index name="ix_job_types_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+		</table>
+		<table name="jobs" >
+			<column name="job_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="user_id" type="INTEGER" mandatory="y" />
+			<column name="job_type_id" type="INTEGER" mandatory="y" />
+			<column name="progress_percent" type="FLOAT" mandatory="y" />
+			<column name="progress_label" type="TEXT" length="128" />
+			<column name="error_message" type="TEXT" />
+			<column name="created_at" type="DATETIME" mandatory="y" />
+			<column name="updated_at" type="DATETIME" mandatory="y" />
+			<column name="expires_at" type="DATETIME" />
+			<column name="source_file_id" type="INTEGER" />
+			<column name="status_id" type="INTEGER" mandatory="y" />
+			<column name="output_file_id" type="INTEGER" />
+			<index name="pk_jobs" unique="PRIMARY_KEY" >
+				<column name="job_id" />
+			</index>
+			<index name="ix_jobs_user_created" unique="NORMAL" >
+				<column name="user_id" />
+				<column name="created_at" />
+			</index>
+			<index name="ix_jobs_source_file_id" unique="NORMAL" >
+				<column name="source_file_id" />
+			</index>
+			<index name="ix_jobs_job_type_id" unique="NORMAL" >
+				<column name="job_type_id" />
+			</index>
+			<index name="ix_jobs_status_created" unique="NORMAL" >
+				<column name="status_id" />
+				<column name="created_at" />
+			</index>
+			<index name="ix_jobs_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+			<fk name="fk_jobs_source_file_id_files" to_schema="Default" to_table="files" delete_action="setNull" options="" >
+				<fk_column name="source_file_id" pk="file_id" />
+			</fk>
+			<fk name="fk_jobs_output_file_id_files" to_schema="Default" to_table="files" delete_action="setNull" options="" >
+				<fk_column name="output_file_id" pk="file_id" />
+			</fk>
+			<fk name="fk_jobs" to_schema="Default" to_table="users" delete_action="cascade" options="" >
+				<fk_column name="user_id" pk="user_id" />
+			</fk>
+			<fk name="fk_jobs_0" to_schema="Default" to_table="job_types" delete_action="restrict" options="" >
+				<fk_column name="job_type_id" pk="job_type_id" />
+			</fk>
+			<fk name="fk_jobs_status_id" to_schema="Default" to_table="statuses" delete_action="restrict" options="" >
+				<fk_column name="status_id" pk="status_id" />
+			</fk>
+		</table>
+		<table name="statuses" >
+			<column name="status_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="entity_name" type="TEXT" length="64" mandatory="y" />
+			<column name="code" type="TEXT" length="32" mandatory="y" />
+			<column name="label" type="TEXT" length="128" mandatory="y" />
+			<column name="created_at" type="DATETIME" mandatory="y" />
+			<index name="pk_statuses" unique="PRIMARY_KEY" >
+				<column name="status_id" />
+			</index>
+			<index name="uq_statuses_entity_code" unique="UNIQUE_KEY" >
+				<column name="entity_name" />
+				<column name="code" />
+			</index>
+			<index name="ix_statuses_entity_code" unique="NORMAL" >
+				<column name="entity_name" />
+				<column name="code" />
+			</index>
+			<index name="ix_statuses_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+		</table>
+		<table name="transcode_jobs" >
+			<column name="job_id" type="INTEGER" mandatory="y" />
+			<column name="preferred_audio_lang" type="TEXT" length="16" />
+			<column name="processing_device" type="TEXT" length="16" mandatory="y" />
+			<column name="ffmpeg_preset" type="TEXT" length="32" mandatory="y" />
+			<column name="video_crf" type="INTEGER" mandatory="y" />
+			<column name="action" type="TEXT" length="64" />
+			<column name="web_score_percent" type="FLOAT" />
+			<index name="pk_transcode_jobs" unique="PRIMARY_KEY" >
+				<column name="job_id" />
+			</index>
+			<fk name="fk_transcode_jobs" to_schema="Default" to_table="jobs" delete_action="cascade" >
+				<fk_column name="job_id" pk="job_id" />
+			</fk>
+		</table>
+		<table name="users" >
+			<column name="user_id" type="INTEGER" mandatory="y" />
+			<column name="uuid" type="TEXT" length="36" mandatory="y" />
+			<column name="email" type="TEXT" length="255" mandatory="y" />
+			<column name="username" type="TEXT" length="64" mandatory="y" />
+			<column name="password_hash" type="TEXT" length="255" mandatory="y" />
+			<column name="is_active" type="NUMERIC" mandatory="y" />
+			<column name="created_at" type="DATETIME" mandatory="y" />
+			<index name="pk_users" unique="PRIMARY_KEY" >
+				<column name="user_id" />
+			</index>
+			<index name="ix_users_email" unique="UNIQUE_INDEX" >
+				<column name="email" />
+			</index>
+			<index name="ix_users_username" unique="UNIQUE_INDEX" >
+				<column name="username" />
+			</index>
+			<index name="ix_users_uuid" unique="UNIQUE_INDEX" >
+				<column name="uuid" />
+			</index>
+		</table>
+	</schema>
+	<diagram_group name="Default" id="c963fa9b-2bb4-480b-9484-f93363b51bb2" >
+		<diagram name="Main Diagram" id="ad75b181-40ab-4d09-9ed7-64bb3a8a9bac" show_column_type="y" show_relation="columns" >
+			<entity schema="Default" name="alembic_version" color="3986C1" x="57" y="95" />
+			<entity schema="Default" name="file_specifications" color="BED3F4" x="323" y="95" />
+			<entity schema="Default" name="file_statuses" color="3986C1" x="1691" y="475" />
+			<entity schema="Default" name="file_types" color="3986C1" x="1691" y="722" />
+			<entity schema="Default" name="files" color="BED3F4" x="608" y="855" />
+			<entity schema="Default" name="job_statuses" color="3986C1" x="1881" y="475" />
+			<entity schema="Default" name="job_types" color="3986C1" x="1292" y="722" />
+			<entity schema="Default" name="jobs" color="BED3F4" x="646" y="95" />
+			<entity schema="Default" name="statuses" color="3986C1" x="1862" y="627" />
+			<entity schema="Default" name="transcode_jobs" color="3986C1" x="1463" y="722" />
+			<entity schema="Default" name="users" color="BED3F4" x="323" y="532" />
+			<callout x="608" y="722" pointer="Round" >
+				<comment><![CDATA[Double-cliquez sur les en-têtes de tableau, les colonnes ou les clés étrangères pour éditer.
+
+Créez plusieurs diagrammes avec le même tableau ou des tableaux différents.
+Les diagrammes seront sauvegardés dans le fichier modèle et pourront être rouverts ultérieurement.]]></comment>
+			</callout>
+			<group name="files" color="ECF0F7" >
+				<entity schema="Default" name="file_specifications" />
+				<entity schema="Default" name="files" />
+				<entity schema="Default" name="jobs" />
+				<entity schema="Default" name="users" />
+			</group>
+		</diagram>
+		<diagram name="~Diagram with Sample Tools" id="5403668e-d5ca-46ac-a047-5c4539d176b9" show_column_type="y" show_relation="columns" >
+			<entity schema="Default" name="alembic_version" color="3986C1" x="57" y="57" />
+			<entity schema="Default" name="file_specifications" color="BED3F4" x="361" y="57" />
+			<entity schema="Default" name="files" color="BED3F4" x="665" y="817" />
+			<entity schema="Default" name="jobs" color="BED3F4" x="703" y="57" />
+			<entity schema="Default" name="users" color="BED3F4" x="361" y="494" />
+			<script name="SQL Editor" id="d2acbf8c-9a2e-414e-9476-2dfe54c18f7c" language="SQL" >
+				<string><![CDATA[SELECT
+	file_id, user_id, original_filename, file_type, role, mime_type, storage_path, size_bytes, status, source_file_id, 
+	created_at, updated_at, expires_at
+FROM
+	files s;]]></string>
+			</script>
+			<browser id="4a8d8441-99f4-466e-adc6-30f3ac4c9615" name="Relational Data Editor" confirm_updates="y" >
+				<browse_table schema="Default" entity="files" fk_out="n" x="20" y="20" width="270" height="-60" >
+					<browse_table schema="Default" entity="file_specifications" fk="fk_file_specifications" fk_out="y" x="310" y="20" width="500" height="350" >
+						<browse_table schema="Default" entity="users" fk="fk_file_specifications_0" fk_out="n" x="830" y="20" width="500" height="350" record_view="y" />
+					</browse_table>
+				</browse_table>
+			</browser>
+			<query id="de09d91f-15ee-4246-9fd9-180ce2655b0b" name="Query Builder" >
+				<query_table schema="Default" name="files" alias="f" x="57" y="57" main_table="y" >
+					<column name="file_id" />
+					<column name="user_id" />
+					<column name="original_filename" />
+					<column name="mime_type" />
+					<column name="storage_path" />
+					<column name="size_bytes" />
+					<column name="source_file_id" />
+					<column name="created_at" />
+					<column name="updated_at" />
+					<column name="expires_at" />
+					<query_table schema="Default" name="file_specifications" alias="fs" x="304" y="57" fk="fk_file_specifications" type="Inner Join" join_columns="file_id=file_id" >
+						<column name="file_id" />
+						<column name="user_id" />
+						<column name="is_healthy" />
+						<column name="has_video_stream" />
+						<column name="web_score_percent" />
+						<column name="compatibility_level" />
+						<column name="recommended_action" />
+						<column name="preferred_audio_lang" />
+						<column name="health_check_mode" />
+						<column name="payload_json" />
+						<column name="computed_at" />
+						<column name="updated_at" />
+						<query_table schema="Default" name="users" alias="u" x="570" y="57" fk="fk_file_specifications_0" type="Inner Join" join_columns="user_id=user_id" >
+							<column name="user_id" />
+							<column name="email" />
+							<column name="username" />
+							<column name="password_hash" />
+							<column name="is_active" />
+							<column name="created_at" />
+						</query_table>
+					</query_table>
+				</query_table>
+			</query>
+		</diagram>
+	</diagram_group>
+</project>
