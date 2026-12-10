@@ -781,6 +781,9 @@ class KaggleDriveBatchRunner:
             valid_items.append(item)
             stem_counts[clean_video_output_rel_path(rel_path)] += 1
 
+        success_output_stems = {
+            clean_video_output_rel_path(src_path) for src_path in self._success_log
+        }
         queue: list[DriveVideoEntry] = []
         for item in valid_items:
             rel_path = str(item["Path"])
@@ -813,11 +816,12 @@ class KaggleDriveBatchRunner:
             already_in_success_log = (
                 not self._config.ignore_success_log
                 and not self._config.only_errors
-                and rel_path in self._success_log
+                and (rel_path in self._success_log or stem_mp4 in success_output_stems)
             )
             raw_stem_mp4 = str(src_posix.with_suffix(".mp4"))
             already_on_drive = (
                 existing_outputs.get(entry.output_rel_path, 0) > 0
+                or existing_outputs.get(stem_mp4, 0) > 0
                 or existing_outputs.get(raw_stem_mp4, 0) > 0
                 or existing_outputs.get(entry.legacy_output_rel_path, 0) > 0
             )

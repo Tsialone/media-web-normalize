@@ -519,6 +519,39 @@ class KaggleBatchTests(unittest.TestCase):
             executor.uploaded_files,
         )
 
+    def test_skips_variant_extension_when_same_movie_in_success_log(self) -> None:
+        self.log_file.write_text(
+            "[success]\n"
+            "After.The.Sunset.2004.mkv | output=After.The.Sunset.2004.mp4 | size=3000\n\n"
+            "[error]\n",
+            encoding="utf-8",
+        )
+        executor = _FakeExecutor(
+            source_items=[
+                {"Path": "After.The.Sunset.2004.mkv", "Size": 3000},
+                {"Path": "After.The.Sunset.2004.mp4", "Size": 2200},
+            ],
+            dest_items=[],
+        )
+        config = BatchConfig(
+            remote="gdrive",
+            source_dir="src",
+            upload_dir="dst",
+            work_dir=self.work_dir,
+            log_file=self.log_file,
+            rclone_conf=self.conf_file,
+        )
+        runner = KaggleDriveBatchRunner(
+            config,
+            executor=executor,
+            disk_free_fn=lambda _: 50 * 1024 * 1024 * 1024,
+            log_fn=lambda _: None,
+        )
+        summary = runner.run()
+        self.assertEqual(summary.skipped_existing, 2)
+        self.assertEqual(summary.succeeded, 0)
+        self.assertEqual(executor.uploaded_files, {})
+
 
 if __name__ == "__main__":
     unittest.main()
