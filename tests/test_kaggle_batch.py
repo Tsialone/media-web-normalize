@@ -453,6 +453,72 @@ class KaggleBatchTests(unittest.TestCase):
         log_text = self.log_file.read_text(encoding="utf-8")
         self.assertIn(tail_error, log_text)
 
+    def test_excludes_upload_subdir_and_cleans_output_names(self) -> None:
+        from scripts.kaggle_batch import clean_video_output_rel_path
+
+        self.assertEqual(
+            clean_video_output_rel_path("sub/movie.mkv.mp4"),
+            "sub/movie.mp4",
+        )
+        self.assertEqual(
+            clean_video_output_rel_path("movie_weboptimized.mkv"),
+            "movie.mp4",
+        )
+        self.assertEqual(
+            clean_video_output_rel_path("movie.optimized.2026.mp4"),
+            "movie.2026.mp4",
+        )
+
+        class _SubdirExecutor(_FakeExecutor):
+            def __call__(self, cmd):
+                cmd_list = list(cmd)
+                if cmd_list[0] == "rclone" and cmd_list[3] == "lsjson":
+                    if cmd_list[-1].endswith(":autre/film/brutes"):
+                        return CommandOutput(returncode=0, stdout=json.dumps(self.source_items))
+                    return CommandOutput(returncode=0, stdout=json.dumps(self.dest_items))
+                if cmd_list[0] == "rclone" and cmd_list[3] == "copyto":
+                    src, dst = cmd_list[4], cmd_list[5]
+                    if src.startswith("gdrive:autre/film/brutes/") and not src.endswith((".log_autre_film_brutes", "_batch_status.jsonl")):
+                        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+                        Path(dst).write_bytes(b"source-video-bytes")
+                        return CommandOutput(returncode=0)
+                    if dst.startswith("gdrive:autre/film/brutes/transcoded/"):
+                        self.uploaded_files[dst] = Path(src).read_bytes()
+                        return CommandOutput(returncode=0)
+                    if src.endswith((".log_autre_film_brutes", "_batch_status.jsonl")) and not Path(src).is_file():
+                        return CommandOutput(returncode=1, stderr="not found")
+                return super().__call__(cmd)
+
+        executor = _SubdirExecutor(
+            source_items=[
+                {"Path": "film_weboptimized.mkv", "Size": 1000},
+                {"Path": "transcoded/already.mp4", "Size": 1000},
+            ],
+            dest_items=[],
+        )
+        config = BatchConfig(
+            remote="gdrive",
+            source_dir="autre/film/brutes",
+            upload_dir="autre/film/brutes/transcoded",
+            work_dir=self.work_dir,
+            log_file=self.log_file,
+            rclone_conf=self.conf_file,
+        )
+        runner = KaggleDriveBatchRunner(
+            config,
+            executor=executor,
+            disk_free_fn=lambda _: 50 * 1024 * 1024 * 1024,
+            log_fn=lambda _: None,
+        )
+        summary = runner.run()
+        self.assertEqual(summary.total_found, 1)
+        self.assertEqual(summary.succeeded, 1)
+        self.assertIn("gdrive:autre/film/brutes/transcoded/film.mp4", executor.uploaded_files)
+        self.assertNotIn(
+            "gdrive:autre/film/brutes/transcoded/transcoded/already.mp4",
+            executor.uploaded_files,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

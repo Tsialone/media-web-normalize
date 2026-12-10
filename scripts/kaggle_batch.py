@@ -38,6 +38,10 @@ VIDEO_EXTENSIONS = frozenset({
 
 _DEFAULT_MAX_SIZE_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB
 _DEFAULT_DISK_BUFFER_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB
+_UNWANTED_TAG_RE = re.compile(
+    r"(?:^|[._\-\s]+)(?:web[\s._-]*optimized|optimized)(?=$|[._\-\s]+)",
+    re.IGNORECASE,
+)
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _SCRIPTS_DIR.parent
 
@@ -168,6 +172,42 @@ class BatchConfig:
         )
 
 
+def _upload_subdir_prefix(source_dir: str, upload_dir: str) -> str | None:
+    """Retourne le préfixe relatif si upload_dir est un sous-dossier de source_dir."""
+    norm_src = _normalize_remote_dir(source_dir)
+    norm_dst = _normalize_remote_dir(upload_dir)
+    if not norm_dst:
+        return None
+    if not norm_src:
+        return f"{norm_dst}/"
+    prefix = f"{norm_src}/"
+    if norm_dst.startswith(prefix):
+        rel = norm_dst[len(prefix) :].strip("/")
+        return f"{rel}/" if rel else None
+    return None
+
+
+def clean_video_stem(name: str) -> str:
+    """Retire les extensions conteneur répétées et les tags indésirables (optimized...)."""
+    stem = name
+    while True:
+        suffix = PurePosixPath(stem).suffix.lower()
+        if suffix in VIDEO_EXTENSIONS and len(stem) > len(suffix):
+            stem = stem[: -len(suffix)]
+        else:
+            break
+    cleaned = _UNWANTED_TAG_RE.sub(".", stem)
+    cleaned = re.sub(r"\.{2,}", ".", cleaned).strip("._- ")
+    return cleaned or stem
+
+
+def clean_video_output_rel_path(rel_path: str) -> str:
+    """Construit un chemin de sortie .mp4 propre (sans double extension ni tag optimized)."""
+    src_posix = PurePosixPath(rel_path)
+    cleaned_stem = clean_video_stem(src_posix.name)
+    return str(src_posix.with_name(f"{cleaned_stem}.mp4"))
+
+
 @dataclass(frozen=True)
 class DriveVideoEntry:
     """Vidéo source découverte sur Google Drive."""
@@ -183,7 +223,7 @@ class DriveVideoEntry:
         """Nom de sortie MP4 propre (ex: film.mkv -> film.mp4 ; film [mkv].mp4 si collision)."""
         if self.custom_output_rel_path is not None:
             return self.custom_output_rel_path
-        return str(PurePosixPath(self.rel_path).with_suffix(".mp4"))
+        return clean_video_output_rel_path(self.rel_path)
 
     @property
     def legacy_output_rel_path(self) -> str:
@@ -726,14 +766,20 @@ class KaggleDriveBatchRunner:
         failed_paths = self._load_existing_logs()
         skip_failed_effective = self._config.skip_failed and not self._config.only_errors
 
+        excluded_prefix = _upload_subdir_prefix(
+            self._config.source_dir,
+            self._config.upload_dir,
+        )
         valid_items: list[dict[str, object]] = []
         stem_counts: Counter[str] = Counter()
         for item in sorted(raw_sources, key=lambda x: str(x.get("Path", ""))):
             rel_path = item.get("Path")
             if not isinstance(rel_path, str) or not _is_video_filename(rel_path):
                 continue
+            if excluded_prefix is not None and rel_path.startswith(excluded_prefix):
+                continue
             valid_items.append(item)
-            stem_counts[str(PurePosixPath(rel_path).with_suffix(".mp4"))] += 1
+            stem_counts[clean_video_output_rel_path(rel_path)] += 1
 
         queue: list[DriveVideoEntry] = []
         for item in valid_items:
@@ -745,10 +791,11 @@ class KaggleDriveBatchRunner:
                 continue
 
             src_posix = PurePosixPath(rel_path)
-            stem_mp4 = str(src_posix.with_suffix(".mp4"))
+            stem_mp4 = clean_video_output_rel_path(rel_path)
             if stem_counts[stem_mp4] > 1:
                 ext_tag = src_posix.suffix.lstrip(".").lower() or "src"
-                custom_out = f"{src_posix.with_suffix('')} [{ext_tag}].mp4"
+                cleaned_base = clean_video_stem(src_posix.name)
+                custom_out = str(src_posix.with_name(f"{cleaned_base} [{ext_tag}].mp4"))
             else:
                 custom_out = stem_mp4
 
@@ -768,8 +815,10 @@ class KaggleDriveBatchRunner:
                 and not self._config.only_errors
                 and rel_path in self._success_log
             )
+            raw_stem_mp4 = str(src_posix.with_suffix(".mp4"))
             already_on_drive = (
                 existing_outputs.get(entry.output_rel_path, 0) > 0
+                or existing_outputs.get(raw_stem_mp4, 0) > 0
                 or existing_outputs.get(entry.legacy_output_rel_path, 0) > 0
             )
             if already_in_success_log or already_on_drive:
