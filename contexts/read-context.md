@@ -1,4 +1,4 @@
-« Lis attentivement le fichier de contexte ci-joint (context.md / README.md *.md) pour comprendre l'architecture, les règles et l'objectif de ce projet.
-Règles strictes :
-• Ne fais aucune supposition sur ce qui n'est pas écrit dans ce fichier.
-• Avant de proposer une solution ou d'écrire du code, résume en 3 lignes ce que tu as compris de mes contraintes et pose-moi des questions s'il manque des informations critiques pour éviter toute erreur. »
+"Read the attached context file (context.md / README.md *.md) carefully to understand the architecture, rules, and goal of this project.
+Strict rules:
+• Make no assumptions about anything not written in this file.
+• Before proposing a solution or writing code, summarize in 3 lines what you understood of my constraints and ask me questions if any critical information is missing to avoid any mistake."

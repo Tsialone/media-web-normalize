@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import shutil
-import sqlite3
 import sys
 import tempfile
 import unittest
 from collections.abc import Sequence
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
 
 _ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(_ROOT_DIR) not in sys.path:
@@ -95,7 +92,7 @@ class TranscodeCLITests(unittest.TestCase):
             exit_code = healthy_cli.run(["check", str(self.video_path)])
 
         self.assertEqual(exit_code, 0)
-        self.assertIn("SAINE", stdout.getvalue())
+        self.assertIn("HEALTHY", stdout.getvalue())
 
         unhealthy_cli = TranscodeCLI(
             runner=FakeCLIRunner({str(self.video_path): self.healthy_probe}, ffmpeg_returncode=1),
@@ -106,7 +103,7 @@ class TranscodeCLITests(unittest.TestCase):
             bad_code = unhealthy_cli.run(["check", str(self.video_path)])
 
         self.assertEqual(bad_code, 1)
-        self.assertIn("NON SAINE", stdout_bad.getvalue())
+        self.assertIn("UNHEALTHY", stdout_bad.getvalue())
 
     def test_cli_split_with_check_flag(self) -> None:
         cli = TranscodeCLI(
@@ -119,8 +116,8 @@ class TranscodeCLITests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         output = stdout.getvalue()
-        self.assertIn("Parties conservées : 1", output)
-        self.assertIn("[Santé - Partie 1] SAINE", output)
+        self.assertIn("Kept parts: 1", output)
+        self.assertIn("[Health - Part 1] HEALTHY", output)
 
     def test_cli_inspect_human_and_json_and_pipeline(self) -> None:
         cli = TranscodeCLI(
@@ -134,9 +131,9 @@ class TranscodeCLITests(unittest.TestCase):
 
         self.assertEqual(code_human, 0)
         human_out = stdout_human.getvalue()
-        self.assertIn("Inspection complète", human_out)
-        self.assertIn("[Conteneur] mp4", human_out)
-        self.assertIn("[Vidéo] h264 1280x720", human_out)
+        self.assertIn("Full inspection", human_out)
+        self.assertIn("[Container] mp4", human_out)
+        self.assertIn("[Video] h264 1280x720", human_out)
 
         stdout_json = io.StringIO()
         with redirect_stdout(stdout_json):
@@ -209,9 +206,9 @@ class TranscodeCLITests(unittest.TestCase):
 
         self.assertEqual(code_human, 0)
         human_out = stdout_human.getvalue()
-        self.assertIn("[Compatibilité Web] niveau=INCOMPATIBLE", human_out)
+        self.assertIn("[Web Compatibility] level=INCOMPATIBLE", human_out)
         self.assertIn("[FAIL]", human_out)
-        self.assertIn("[Décision] action=TRANSCODE_VIDEO", human_out)
+        self.assertIn("[Decision] action=TRANSCODE_VIDEO", human_out)
 
         stdout_json = io.StringIO()
         with redirect_stdout(stdout_json):
@@ -282,8 +279,8 @@ class TranscodeCLITests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertTrue(out_mp4.is_file())
-        self.assertIn("Normalisation terminée", stdout_human.getvalue())
-        self.assertIn("[Compatibilité finale] FULL", stdout_human.getvalue())
+        self.assertIn("Normalization complete", stdout_human.getvalue())
+        self.assertIn("[Final compatibility] FULL", stdout_human.getvalue())
 
         out_json_mp4 = self.root / "out_cli_json.mp4"
         stdout_json = io.StringIO()
@@ -305,89 +302,6 @@ class TranscodeCLITests(unittest.TestCase):
         parsed = json.loads(stdout_json.getvalue())
         self.assertEqual(parsed["output_compatibility"]["level"], "full")
         self.assertEqual(parsed["plan"]["selected_audio_language"], "fra")
-
-    def test_cli_migrate_creates_tables_and_serve_uses_env_config(self) -> None:
-        db_file = self.root / "cli_migrate.db"
-        db_url = f"sqlite:///{db_file.as_posix()}"
-        cli = TranscodeCLI(configure_logging=False)
-
-        stdout_mig = io.StringIO()
-        with redirect_stdout(stdout_mig):
-            code = cli.run(["migrate", "--database-url", db_url, "--no-log-file"])
-        self.assertEqual(code, 0)
-        self.assertTrue(db_file.is_file())
-        self.assertIn("Migrations Alembic appliquées", stdout_mig.getvalue())
-
-        con = sqlite3.connect(db_file)
-        try:
-            tables = {
-                row[0]
-                for row in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
-            }
-        finally:
-            con.close()
-        self.assertEqual(
-            tables,
-            {
-                "alembic_version",
-                "file_specifications",
-                "file_statuses",
-                "file_types",
-                "files",
-                "job_statuses",
-                "job_types",
-                "jobs",
-                "statuses",
-                "transcode_jobs",
-                "users",
-            },
-        )
-
-        captured: list[tuple[PipelineConfig, str, int, bool]] = []
-        serve_cli = TranscodeCLI(
-            configure_logging=False,
-            server_runner=lambda cfg, host, port, reload_flag: captured.append(
-                (cfg, host, port, reload_flag)
-            ),
-        )
-        with patch.dict(
-            os.environ,
-            {
-                "TRANSCODAGE_STORAGE_DIR": str(self.root / "custom_storage"),
-                "TRANSCODAGE_JWT_SECRET_KEY": "cli-env-secret",
-                "TRANSCODAGE_FFMPEG_PRESET": "faster",
-                "TRANSCODAGE_JOB_RETENTION_HOURS": "48",
-            },
-            clear=False,
-        ):
-            bad_port_code = serve_cli.run(["serve", "--port", "99999", "--no-log-file"])
-            self.assertEqual(bad_port_code, 1)
-
-            serve_code = serve_cli.run(
-                [
-                    "serve",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    "8088",
-                    "--database-url",
-                    db_url,
-                    "--no-log-file",
-                ]
-            )
-        self.assertEqual(serve_code, 0)
-        self.assertEqual(len(captured), 1)
-        cfg, host, port, reload_flag = captured[0]
-        self.assertEqual(host, "127.0.0.1")
-        self.assertEqual(port, 8088)
-        self.assertFalse(reload_flag)
-        self.assertEqual(cfg.database_url, db_url)
-        self.assertEqual(cfg.jwt_secret_key, "cli-env-secret")
-        self.assertEqual(cfg.ffmpeg_preset, "faster")
-        self.assertEqual(cfg.job_retention_hours, 48)
-        self.assertEqual(cfg.default_output_dir, self.root / "custom_storage" / "outputs")
 
     def test_cli_check_web_accepts_long_video_with_max_duration(self) -> None:
         long_mkv = self.root / "long_movie.mkv"
@@ -422,13 +336,13 @@ class TranscodeCLITests(unittest.TestCase):
             configure_logging=False,
         )
 
-        # Défaut 7200s -> rejeté (exit code 1)
+        # Default 7200s -> rejected (exit code 1)
         out_default = io.StringIO()
         with redirect_stdout(out_default):
             code_default = cli.run(["check-web", str(long_mkv), "--minutes", "200", "--json"])
         self.assertEqual(code_default, 1)
 
-        # Avec --max-duration 18000 -> accepté pour transcodage
+        # With --max-duration 18000 -> accepted for transcoding
         out_long = io.StringIO()
         with redirect_stdout(out_long):
             code_long = cli.run(

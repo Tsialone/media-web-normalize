@@ -71,7 +71,7 @@ _BITMAP_SUBTITLE_CODECS = frozenset({
 
 
 class MediaProfileParser:
-    """Construit un MediaProfile structuré à partir des données JSON de ffprobe."""
+    """Build a structured MediaProfile from ffprobe JSON data."""
 
     def __init__(self, file_path: Path) -> None:
         self._file_path = Path(file_path)
@@ -83,7 +83,7 @@ class MediaProfileParser:
         duration_seconds: float,
         fallback_size_bytes: int,
     ) -> MediaProfile:
-        """Transforme le JSON brut ffprobe en MediaProfile typé."""
+        """Transform raw ffprobe JSON into a typed MediaProfile."""
         format_info = probe_data.get("format") or {}
         streams = probe_data.get("streams") or []
 
@@ -154,7 +154,7 @@ class MediaProfileParser:
         )
 
     def _detect_mp4_faststart(self) -> bool | None:
-        """Scanne les en-têtes d'atomes MP4 de haut niveau pour vérifier si moov précède mdat."""
+        """Scan top-level MP4 atom headers to check whether moov precedes mdat."""
         if not self._file_path.is_file():
             return None
         try:

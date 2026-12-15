@@ -1,85 +1,85 @@
-# Sprint 3 — API FastAPI, Utilisateurs (JWT), File SQLite, Worker 1-Job & Docker
+# Sprint 3 — FastAPI, Users (JWT), SQLite Queue, 1-Job Worker & Docker *(Historical — Removed in CLI-Only Mode)*
 
-**Objectif du Sprint 3** : Exposer le moteur de normalisation MP4 Web via une **API FastAPI** sécurisée par **comptes utilisateurs (register / login JWT)**, une **file d'attente persistante SQLite** et un **worker unique** (1 job à la fois pour préserver 1–2 vCPU / 1–2 Go RAM), avec **suivi de progression temps réel**, **isolation des jobs par propriétaire**, **stockage extensible (`StorageBackend`)**, **nettoyage automatique** et **Dockerfile**.
+**Sprint 3 Goal**: Expose the Web MP4 normalization engine via a **FastAPI** secured by **user accounts (register / JWT login)**, a **persistent SQLite queue**, and a **single worker** (1 job at a time to protect 1–2 vCPU / 1–2 GB RAM), with **real-time progress tracking**, **owner-scoped job isolation**, **extensible storage (`StorageBackend`)**, **automatic cleanup**, and **Dockerfile**.
 
-> **Contrainte de conception** : Toujours en **POO**. Pas de quotas dans ce sprint. Chaque `TranscodeJob` appartient à un `User` (`user_id`).
+> **Design constraint**: Strictly **OOP**. No quotas in this sprint. Each `TranscodeJob` belongs to a `User` (`user_id`).
 
 ---
 
-## 3-1. Stockage (`StorageBackend`), Utilisateurs (`User`), ORM SQLAlchemy & Migrations Alembic
+## 3-1. Storage (`StorageBackend`), Users (`User`), SQLAlchemy ORM & Alembic Migrations
 
-- [x] **Configurer les dépendances & `PipelineConfig`**
-  - [x] Ajouter `sqlalchemy`, `alembic`, `fastapi`, `uvicorn`, `python-multipart`, `httpx` dans `pyproject.toml`.
-  - [x] Ajouter `database_url`, `default_api_inputs_dir`, `jwt_secret_key`, `jwt_expire_minutes`, `job_retention_hours` dans `PipelineConfig`.
-- [x] **Définir l'abstraction `StorageBackend` (`infrastructure/storage.py`)**
-  - [x] Interface `StorageBackend` (`Protocol`) extensible plus tard vers S3 / Cloudflare R2 / MinIO :
-    - `save_upload(job_id, filename, stream) -> tuple[Path, int]` (écriture streamée par chunks sans charger le fichier entier en RAM, avec contrôle de taille max anti-DoS).
+- [x] **Configure dependencies & `PipelineConfig`**
+  - [x] Add `sqlalchemy`, `alembic`, `fastapi`, `uvicorn`, `python-multipart`, `httpx` in `pyproject.toml`.
+  - [x] Add `database_url`, `default_api_inputs_dir`, `jwt_secret_key`, `jwt_expire_minutes`, `job_retention_hours` in `PipelineConfig`.
+- [x] **Define `StorageBackend` abstraction (`infrastructure/storage.py`)**
+  - [x] `StorageBackend` (`Protocol`) extensible to S3 / Cloudflare R2 / MinIO:
+    - `save_upload(job_id, filename, stream) -> tuple[Path, int]` (chunked streaming write without loading the whole file in RAM, with max size anti-DoS check).
     - `output_path_for(job_id, filename) -> Path`
-    - `delete_job_files(job_id)` (purge entrée + sortie expirée).
-  - [x] Implémentation `LocalStorageBackend` sous `storage/api_inputs/` et `storage/outputs/`.
-- [x] **Modèle `User`, Authentification & Dépôt SQLAlchemy (`domain/users.py`, `infrastructure/auth.py`, `infrastructure/user_store.py`)**
+    - `delete_job_files(job_id)` (purge input + expired output).
+  - [x] `LocalStorageBackend` implementation under `storage/api_inputs/` and `storage/outputs/`.
+- [x] **`User` model, Authentication & SQLAlchemy Repository (`domain/users.py`, `infrastructure/auth.py`, `infrastructure/user_store.py`)**
   - [x] `User` (`user_id`, `email`, `username`, `password_hash`, `is_active`, `created_at`).
-  - [x] `PasswordHasher` (`scrypt` avec sel aléatoire, stdlib `hashlib.scrypt`).
-  - [x] `TokenService` (génération et validation de tokens **JWT HS256** avec expiration configurable dans `PipelineConfig`).
-  - [x] `SQLAlchemyUserRepository` (email/username uniques, `create_user`, `get_by_email`, `get_by_username`, `get_by_id`).
-- [x] **Modèle `TranscodeJob`, ORM, Migrations Alembic & Dépôt (`domain/jobs.py`, `infrastructure/database.py`, `infrastructure/job_store.py`)**
+  - [x] `PasswordHasher` (`scrypt` with random salt, stdlib `hashlib.scrypt`).
+  - [x] `TokenService` (generation and validation of **JWT HS256** tokens with configurable expiration in `PipelineConfig`).
+  - [x] `SQLAlchemyUserRepository` (unique email/username, `create_user`, `get_by_email`, `get_by_username`, `get_by_id`).
+- [x] **`TranscodeJob` model, ORM, Alembic Migrations & Repository (`domain/jobs.py`, `infrastructure/database.py`, `infrastructure/job_store.py`)**
   - [x] `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `REJECTED`).
   - [x] `TranscodeJob` (`job_id`, `user_id`, `source_filename`, `input_path`, `output_path`, `status`, `progress_percent`, `progress_label`, `action`, `preferred_audio_lang`, `processing_device`, `error_message`, `input_size_bytes`, `output_size_bytes`, `web_score_percent`, `created_at`, `updated_at`, `expires_at`).
-  - [x] `DatabaseManager` + configuration **Alembic** (`alembic.ini`, `migrations/env.py`, migration initiale `0001_initial_users_and_jobs.py`), avec exécution automatique `run_migrations()` (la commande CLI `python main.py migrate` sera branchée en 3-4).
-  - [x] `SQLAlchemyJobRepository` (thread-safe, SQLite WAL) :
-    - `enqueue(job)`, `claim_next_pending()` (atomique), `update_progress(job_id, percent, label)`, `mark_completed(...)`, `mark_failed(...)`, `get(job_id)`, `list_by_user(user_id)`.
-    - **Reprise après crash/redémarrage** : `recover_interrupted_jobs()` remet les jobs restés `RUNNING` en `PENDING`.
-    - **Nettoyage / rétention** : `list_expired_jobs()` + `delete_job()` prêts pour la purge périodique dans le worker (3-2).
-- [x] **Tests unitaires `LocalStorageBackend`, `User`/`Auth`, Migrations Alembic & Repositories**
-  - [x] Migration Alembic sur base neuve (idempotente) + vérification tables `users`, `jobs`, `alembic_version`.
-  - [x] Hachage mot de passe + JWT valide/expiré/altéré.
-  - [x] Upload streamé et rejet immédiat si taille > `max_file_size_mb`.
-  - [x] Cycle complet SQLAlchemy (`PENDING` → `RUNNING` → `COMPLETED`/`FAILED`), filtrage par `user_id`, récupération après redémarrage, requête TTL.
+  - [x] `DatabaseManager` + **Alembic** configuration (`alembic.ini`, `migrations/env.py`, initial migration `0001_initial_users_and_jobs.py`), with automatic `run_migrations()` (`python main.py migrate` wired in 3-4).
+  - [x] `SQLAlchemyJobRepository` (thread-safe, SQLite WAL):
+    - `enqueue(job)`, `claim_next_pending()` (atomic), `update_progress(job_id, percent, label)`, `mark_completed(...)`, `mark_failed(...)`, `get(job_id)`, `list_by_user(user_id)`.
+    - **Crash/restart recovery**: `recover_interrupted_jobs()` resets stuck `RUNNING` jobs to `PENDING`.
+    - **Cleanup / retention**: `list_expired_jobs()` + `delete_job()` ready for periodic worker purge (3-2).
+- [x] **Unit tests for `LocalStorageBackend`, `User`/`Auth`, Alembic Migrations & Repositories**
+  - [x] Alembic migration on fresh DB (idempotent) + verify `users`, `jobs`, `alembic_version` tables.
+  - [x] Password hashing + valid/expired/tampered JWT.
+  - [x] Streamed upload and immediate rejection if size > `max_file_size_mb`.
+  - [x] Full SQLAlchemy lifecycle (`PENDING` → `RUNNING` → `COMPLETED`/`FAILED`), filtering by `user_id`, restart recovery, TTL query.
 
 ---
 
-## 3-2. Worker séquentiel (1 job à la fois) avec suivi de progression temps réel
+## 3-2. Sequential Worker (1 job at a time) with Real-Time Progress Tracking
 
-- [x] **Implémenter `TranscodeWorker` (`worker/transcode_worker.py`)**
-  - [x] Thread dédié unique (concurrence = **1 job à la fois**) consommant `SQLAlchemyJobRepository`.
-  - [x] Callback de progression vers `SQLAlchemyJobRepository.update_progress(...)` pendant `NormalizationPipeline` (throttlé, >= 2% ou >= 1.5s).
-  - [x] Suppression immédiate du fichier uploadé brut (`api_inputs/<job_id>/`) dès la fin du traitement (succès ou échec) + purge TTL périodique `purge_expired_jobs()`.
-  - [x] Arrêt propre (`stop()`) au shutdown de FastAPI.
-- [x] **Tests unitaires & d'intégration `TranscodeWorker`**
-  - [x] Traitement séquentiel de 2 jobs en file, progression et passage à `COMPLETED`.
-  - [x] Gestion d'un job corrompu/en erreur (`REJECTED` / `FAILED`) sans bloquer le job suivant, reprise sur redémarrage et purge TTL.
-
----
-
-## 3-3. API FastAPI (`src/transcodage/api/`)
-
-- [x] **Dépendances & Schémas DTO (`api/schemas.py`)**
-  - [x] Ajouter `fastapi`, `uvicorn`, `python-multipart`, `httpx` (pour tests) dans `pyproject.toml`.
-  - [x] DTOs Pydantic : `RegisterRequest`, `LoginRequest`, `TokenResponse`, `UserResponse`, `JobCreateResponse`, `JobStatusResponse`, `JobListResponse`, `HealthCheckResponse`.
-- [x] **Routes Auth & Jobs (`api/app.py`)**
-  - [x] `GET /health` : état du service, disponibilité `ffmpeg`/`ffprobe`, profondeur de la file.
-  - [x] `POST /auth/register` : création de compte (201) avec vérification unicité email/username.
-  - [x] `POST /auth/login` : vérification mot de passe → retourne JWT Bearer.
-  - [x] `GET /auth/me` : profil de l'utilisateur authentifié.
-  - [x] `POST /jobs/transcodes` *(authentifié)* : initialise un job `UPLOADING` (JSON `filename`, `lang`, `device`, `preset`, `crf`, `minutes`, `parts`) → `201 Created`.
-  - [x] `PUT /jobs/transcodes/{job_id}/chunks` *(authentifié)* : écriture streamée/chunkée directe (`request.stream()`) avec contrôle d'offset et de taille max.
-  - [x] `POST /jobs/transcodes/{job_id}/commit` *(authentifié)* : valide le fichier uploadé, passe en `PENDING` et réveille le worker → `202 Accepted`.
-  - [x] `GET /jobs/transcodes` *(authentifié)* : liste les jobs de transcodage de l'utilisateur courant.
-  - [x] `GET /jobs/transcodes/{job_id}` *(authentifié, propriétaire uniquement)* : statut, progression temps réel (`progress_percent`, `progress_label`), action, score Web, tailles, erreur.
-  - [x] `GET /jobs/transcodes/{job_id}/download` *(authentifié, propriétaire uniquement)* : téléchargement streamé (`FileResponse` avec HTTP Range) du MP4 si `COMPLETED`.
-  - [x] `DELETE /jobs/transcodes/{job_id}` *(authentifié, propriétaire uniquement)* : suppression explicite du job et de ses fichiers.
-  - [x] Lifespan FastAPI : initialise `SQLAlchemyUserRepository` + `SQLAlchemyJobRepository`, démarre `TranscodeWorker` et la purge TTL, arrête proprement au shutdown.
-- [x] **Tests API FastAPI (`tests/test_api.py`)**
-  - [x] Register / Login (JWT Bearer + Cookie `HttpOnly`) / Logout / `/auth/me` / accès refusé sans token (`401`).
-  - [x] Isolation propriétaire : utilisateur B ne peut ni lire, ni télécharger, ni supprimer un job de utilisateur A (`403`/`404`).
-  - [x] Flux complet `POST /jobs/transcodes` → `PUT .../chunks` → `POST .../commit` → `GET /jobs/transcodes/{id}` → `GET /jobs/transcodes/{id}/download` (dont HTTP Range) → `DELETE /jobs/transcodes/{id}`.
+- [x] **Implement `TranscodeWorker` (`worker/transcode_worker.py`)**
+  - [x] Single dedicated thread (concurrency = **1 job at a time**) consuming `SQLAlchemyJobRepository`.
+  - [x] Progress callback to `SQLAlchemyJobRepository.update_progress(...)` during `NormalizationPipeline` (throttled, >= 2% or >= 1.5s).
+  - [x] Immediate deletion of raw uploaded file (`api_inputs/<job_id>/`) upon completion (success or failure) + periodic TTL purge `purge_expired_jobs()`.
+  - [x] Clean shutdown (`stop()`) on FastAPI shutdown.
+- [x] **Unit & integration tests for `TranscodeWorker`**
+  - [x] Sequential processing of 2 queued jobs, progress updates, and transition to `COMPLETED`.
+  - [x] Handling of corrupted/failing job (`REJECTED` / `FAILED`) without blocking the next job, restart recovery, and TTL purge.
 
 ---
 
-## 3-4. Conteneurisation Docker (Petit VPS), CLI Serveur & Documentation
+## 3-3. FastAPI (`src/transcodage/api/`)
 
-- [x] **Créer `Dockerfile`, `.dockerignore` et `docker-compose.yml`**
-  - [x] Image Python 3.12 slim avec `ffmpeg`, utilisateur non-root `appuser`, volume persistant `/app/storage`.
-  - [x] Configuration ressources recommandées (`cpus: "1.5"`, `mem_limit: "1536m"` dans `docker-compose.yml` pour petit VPS) et `PipelineConfig.from_env()`.
-- [x] **Ajouter `python main.py serve` et `python main.py migrate` dans `main.py`** pour migrer la base et démarrer l'API + Worker simplement en local.
-- [x] **Mettre à jour `README.md`, `run.md`, `run-web.md` et `contexts/architecture.md`** avec l'architecture Hexagonale par domaine métier, l'usage API (`curl` / PowerShell) et le lancement Docker.
+- [x] **Dependencies & DTO Schemas (`api/schemas.py`)**
+  - [x] Add `fastapi`, `uvicorn`, `python-multipart`, `httpx` (for tests) in `pyproject.toml`.
+  - [x] Pydantic DTOs: `RegisterRequest`, `LoginRequest`, `TokenResponse`, `UserResponse`, `JobCreateResponse`, `JobStatusResponse`, `JobListResponse`, `HealthCheckResponse`.
+- [x] **Auth & Jobs Routes (`api/app.py`)**
+  - [x] `GET /health`: service status, `ffmpeg`/`ffprobe` availability, queue depth.
+  - [x] `POST /auth/register`: account creation (201) with email/username uniqueness check.
+  - [x] `POST /auth/login`: password check → returns JWT Bearer.
+  - [x] `GET /auth/me`: authenticated user profile.
+  - [x] `POST /jobs/transcodes` *(authenticated)*: initialize `UPLOADING` job (JSON `filename`, `lang`, `device`, `preset`, `crf`, `minutes`, `parts`) → `201 Created`.
+  - [x] `PUT /jobs/transcodes/{job_id}/chunks` *(authenticated)*: direct chunked/streamed write (`request.stream()`) with offset and max size checks.
+  - [x] `POST /jobs/transcodes/{job_id}/commit` *(authenticated)*: validate uploaded file, transition to `PENDING`, and wake worker → `202 Accepted`.
+  - [x] `GET /jobs/transcodes` *(authenticated)*: list current user's transcode jobs.
+  - [x] `GET /jobs/transcodes/{job_id}` *(authenticated, owner only)*: status, real-time progress (`progress_percent`, `progress_label`), action, Web score, sizes, error.
+  - [x] `GET /jobs/transcodes/{job_id}/download` *(authenticated, owner only)*: streamed MP4 download (`FileResponse` with HTTP Range) if `COMPLETED`.
+  - [x] `DELETE /jobs/transcodes/{job_id}` *(authenticated, owner only)*: explicit deletion of job and files.
+  - [x] FastAPI lifespan: initialize `SQLAlchemyUserRepository` + `SQLAlchemyJobRepository`, start `TranscodeWorker` and TTL purge, stop cleanly on shutdown.
+- [x] **FastAPI API tests (`tests/test_api.py`)**
+  - [x] Register / Login (JWT Bearer + `HttpOnly` Cookie) / Logout / `/auth/me` / unauthorized access (`401`).
+  - [x] Owner isolation: user B cannot read, download, or delete user A's job (`403`/`404`).
+  - [x] Full flow `POST /jobs/transcodes` → `PUT .../chunks` → `POST .../commit` → `GET /jobs/transcodes/{id}` → `GET /jobs/transcodes/{id}/download` (including HTTP Range) → `DELETE /jobs/transcodes/{id}`.
+
+---
+
+## 3-4. Docker Containerization (Small VPS), Server CLI & Documentation
+
+- [x] **Create `Dockerfile`, `.dockerignore`, and `docker-compose.yml`**
+  - [x] Python 3.12 slim image with `ffmpeg`, non-root user `appuser`, persistent `/app/storage` volume.
+  - [x] Recommended resource limits (`cpus: "1.5"`, `mem_limit: "1536m"` in `docker-compose.yml` for small VPS) and `PipelineConfig.from_env()`.
+- [x] **Add `python main.py serve` and `python main.py migrate` in `main.py`** to run migrations and start API + Worker locally.
+- [x] **Update `README.md`, `run.md`, `run-web.md`, and `contexts/architecture.md`** with Hexagonal domain architecture, API usage (`curl` / PowerShell), and Docker launch.

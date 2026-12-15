@@ -25,7 +25,7 @@ from transcodage import (  # noqa: E402
 
 
 class FakeMediaRunner:
-    """Faux CommandRunner en mémoire pour tester SourceVideo.split de façon isolée."""
+    """In-memory fake CommandRunner to test SourceVideo.split in isolation."""
 
     def __init__(
         self,
@@ -211,7 +211,7 @@ class SourceVideoSplitUnitTests(unittest.TestCase):
             self.assertIn("segment", args)
             self.assertIn("-reset_timestamps", args)
 
-            # Vérifie que les flux parasites (data=2, subrip=3, attached_pic=5) sont exclus
+            # Verify that auxiliary streams (data=2, subrip=3, attached_pic=5) are excluded
             map_pairs = [
                 args[idx + 1] for idx, token in enumerate(args) if token == "-map"
             ]

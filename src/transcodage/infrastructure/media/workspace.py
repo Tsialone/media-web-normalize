@@ -16,7 +16,7 @@ _UNSAFE_FOLDER_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class Workspace:
-    """Représente l'espace de travail temporaire isolé pour un job vidéo."""
+    """Isolated temporary workspace for a video job."""
 
     def __init__(self, root_dir: Path, job_id: str | None = None) -> None:
         self._root_dir = Path(root_dir)
@@ -25,7 +25,7 @@ class Workspace:
 
     @classmethod
     def for_segments(cls, config: PipelineConfig, job_id: str | None = None) -> Workspace:
-        """Crée un espace de travail isolé sous le dossier par défaut des segments."""
+        """Create an isolated workspace under the default segments directory."""
         return cls(root_dir=config.default_segments_dir, job_id=job_id)
 
     @classmethod
@@ -35,7 +35,7 @@ class Workspace:
         video_path: Path,
         job_id: str | None = None,
     ) -> Workspace:
-        """Crée un espace de travail nommé d'après le nom du fichier vidéo."""
+        """Create a workspace named after the video filename."""
         if job_id:
             folder_name = job_id
         else:
@@ -45,31 +45,31 @@ class Workspace:
 
     @property
     def job_id(self) -> str:
-        """Identifiant unique du job associé à cet espace de travail."""
+        """Unique job identifier associated with this workspace."""
         return self._job_id
 
     @property
     def job_dir(self) -> Path:
-        """Chemin du répertoire temporaire dédié au job."""
+        """Path to the dedicated temporary directory for the job."""
         return self._job_dir
 
     def prepare(self) -> Path:
-        """Crée le répertoire temporaire du job sur le disque."""
+        """Create the temporary job directory on disk."""
         self._job_dir.mkdir(parents=True, exist_ok=True)
         logger.debug("Prepared workspace directory: %s", self._job_dir)
         return self._job_dir
 
     def segment_pattern(self, extension: str = ".mp4") -> Path:
-        """Retourne le motif de nommage pour les segments générés."""
+        """Return the naming pattern for generated segments."""
         normalized_ext = extension if extension.startswith(".") else f".{extension}"
         return self._job_dir / f"segment_%04d{normalized_ext}"
 
     def path_for(self, filename: str) -> Path:
-        """Construit un chemin sûr à l'intérieur du répertoire du job."""
+        """Build a safe path inside the job directory."""
         return self._job_dir / Path(filename).name
 
     def cleanup(self) -> None:
-        """Supprime le répertoire temporaire et tout son contenu."""
+        """Remove the temporary directory and all its contents."""
         if self._job_dir.exists():
             shutil.rmtree(self._job_dir)
             logger.debug("Cleaned up workspace directory: %s", self._job_dir)

@@ -1,123 +1,123 @@
-# Workflow de Développement — Pipeline d'Analyse & Décision
+# Development Workflow — Analysis & Decision Pipeline
 
-Ce document décrit le flux de traitement initial visé, étape par étape, avant l'exécution du transcodage final : **découpage**, **vérification d'intégrité**, **extraction des points clés** et **prise de décision de normalisation**.
+This document describes the initial step-by-step processing flow before final transcoding execution: **splitting**, **integrity check**, **key feature extraction**, and **normalization decision**.
 
 ---
 
-## Vue d'ensemble du flux
+## Flow Overview
 
 ```text
-[Vidéo en entrée]
+[Input Video]
        │
        ▼
-1. Découpage en segments de X minutes
+1. Split into X-minute segments
        │
        ▼
-2. Vérification de santé (intégrité & décodabilité)
+2. Health check (integrity & decodability)
        │
        ▼
-3. Extraction des points clés (Conteneur, Vidéo, Audio, Sous-titres...)
+3. Extract key features (Container, Video, Audio, Subtitles...)
        │
        ▼
-4. Décision de normalisation (Rejet / Remux / Transcodage ciblé + filtres)
+4. Normalization decision (Reject / Remux / Targeted transcode + filters)
 ```
 
 ---
 
-## Étape 1 — Découper la vidéo en `X` minutes
+## Step 1 — Split Video into `X` Minutes
 
-### Objectif
-Limiter la charge mémoire/CPU par unité de traitement, éviter les blocages longs sur un petit VPS (1–2 vCPU / 1–2 Go RAM) et permettre un traitement/contrôle morceau par morceau.
+### Objective
+Limit memory/CPU load per processing unit, avoid long blocks on a small VPS (1–2 vCPU / 1–2 GB RAM), and allow chunk-by-chunk processing/verification.
 
-### Comportement attendu
-- Paramètre configurable `X` (durée cible d'un segment, en minutes).
-- Si la vidéo fait `<= X` minutes : un seul segment (pas de découpage réel nécessaire).
-- Si la vidéo fait `> X` minutes : découpage en segments successifs (`part_001`, `part_002`, ...).
-- **Méthode rapide privilégiée (sans ré-encodage)** : découpe par segmentation (`-f segment -segment_time ... -c copy`) pour éviter de consommer du CPU avant même l'analyse/décision.
+### Expected Behavior
+- Configurable parameter `X` (target segment duration, in minutes).
+- If the video is `<= X` minutes: a single segment (no actual splitting needed).
+- If the video is `> X` minutes: split into sequential segments (`part_001`, `part_002`, ...).
+- **Preferred fast method (no re-encoding)**: segment splitting (`-f segment -segment_time ... -c copy`) to avoid consuming CPU before analysis/decision.
 
-### Points d'attention techniques
-- Un découpage en `-c copy` coupe sur les **keyframes** : la durée réelle des segments peut légèrement varier autour de `X` minutes.
-- Certains conteneurs cassés ou formats sans index fiable (ex. GIF, certains WebM/AVI/flux bruts) peuvent nécessiter une lecture préalable minimale ou un remux/découpage tolérant.
-- Conserver le lien d'ordre entre segments et nettoyer les segments temporaires en fin de job.
-
----
-
-## Étape 2 — Vérifier si la vidéo est saine
-
-### Objectif
-S'assurer avant d'engager du CPU de transcodage que l'entrée (ou chaque segment) est un média réel, exploitable et non corrompu.
-
-### Contrôles à effectuer
-1. **Validité du fichier & du conteneur** :
-   - Fichier non vide, reconnu par `ffprobe` comme un format média valide (bloquer les faux fichiers / extensions trompeuses).
-   - Durée exploitable (`> 0`), pas de dépassement des bornes configurées (taille, durée totale max).
-2. **Présence d'au moins un flux vidéo réel** :
-   - Au moins 1 flux de type `video` qui ne soit pas uniquement une image fixe embarquée (`attached_pic` / pochette).
-3. **Santé du décodage & des timestamps** :
-   - Absence d'erreurs fatales de décodage (flux tronqué, en-têtes manquants, paquets corrompus bloquants).
-   - Vérification rapide par échantillonnage ou passe de décodage léger (`ffmpeg -v error -i ... -f null -` bornée par timeout / ou sondage sur points clés selon budget CPU) pour détecter les corruptions silencieuses.
-   - Cohérence des timestamps (`PTS`/`DTS` valides, pas de dérive extrême ou de frames figées anormales).
-
-### Issue possible
-- **Saine** → passage à l'étape 3.
-- **Corrompue / illisible / hors limites** → rejet propre avec code d'erreur explicite + suppression des fichiers temporaires.
+### Technical Notes
+- `-c copy` splits on **keyframes**: actual segment durations may vary slightly around `X` minutes.
+- Some broken containers or formats without a reliable index (e.g. GIF, some WebM/AVI/raw streams) may require a minimal preliminary read or tolerant remux/split.
+- Preserve ordering between segments and clean up temporary segments when finished.
 
 ---
 
-## Étape 3 — Extraire les points clés pour décider de la normalisation
+## Step 2 — Verify Video Health
 
-Pour chaque vidéo (ou segment sain), on extrait via `ffprobe` une fiche technique normalisée (JSON interne) regroupée par catégorie :
+### Objective
+Ensure before spending transcoding CPU that the input (or each segment) is a real, usable, uncorrupted media file.
 
-### 3.1 Conteneur
+### Checks to Perform
+1. **File & container validity**:
+   - Non-empty file, recognized by `ffprobe` as a valid media format (block fake files / misleading extensions).
+   - Usable duration (`> 0`), within configured bounds (size, max total duration).
+2. **Presence of at least one real video stream**:
+   - At least 1 `video` stream that is not merely an embedded still image (`attached_pic` / cover art).
+3. **Decoding & timestamp health**:
+   - No fatal decoding errors (truncated stream, missing headers, blocking corrupted packets).
+   - Fast check via sampling or lightweight decode pass (`ffmpeg -v error -i ... -f null -` bounded by timeout / keypoint probing depending on CPU budget) to detect silent corruption.
+   - Timestamp consistency (valid `PTS`/`DTS`, no extreme drift or abnormal frozen frames).
+
+### Possible Outcomes
+- **Healthy** → proceed to Step 3.
+- **Corrupted / unreadable / out of bounds** → clean rejection with explicit error code + cleanup of temporary files.
+
+---
+
+## Step 3 — Extract Key Features for Normalization Decision
+
+For each healthy video (or segment), `ffprobe` extracts a normalized technical profile (internal JSON) grouped by category:
+
+### 3.1 Container
 - `format_name` (mp4, mov, mkv, webm, avi, gif, etc.)
-- `size` (taille en octets) & `duration` (durée exacte)
-- `bit_rate` global
-- Position de l'atome `moov` (déjà `faststart` ou en fin de fichier, si MP4)
-- Présence de flux annexes (`data`, `tmcd`, chapitres, `attached_pic`) et métadonnées sensibles (GPS, tags appareil)
+- `size` (bytes) & `duration` (exact duration)
+- Global `bit_rate`
+- `moov` atom position (already `faststart` or at end of file, if MP4)
+- Presence of auxiliary streams (`data`, `tmcd`, chapters, `attached_pic`) and sensitive metadata (GPS, device tags)
 
-### 3.2 Flux Vidéo (flux principal)
-- `codec_name` & `profile` / `level` (ex. `h264 High@4.1`, `hevc Main 10`, `vp9`, `av1`, `gif`)
-- `width` / `height` (dimensions brutes) + `displaymatrix` / `rotate` (orientation réelle portrait vs paysage)
+### 3.2 Video Stream (primary stream)
+- `codec_name` & `profile` / `level` (e.g. `h264 High@4.1`, `hevc Main 10`, `vp9`, `av1`, `gif`)
+- `width` / `height` (raw dimensions) + `displaymatrix` / `rotate` (actual orientation portrait vs landscape)
 - `sample_aspect_ratio` (`SAR`) & `display_aspect_ratio` (`DAR`)
-- `pix_fmt` & profondeur de bits (ex. `yuv420p` 8-bit vs `yuv420p10le` 10-bit vs `rgba` / `pal8` avec alpha)
-- `r_frame_rate` vs `avg_frame_rate` (détection **CFR vs VFR** + fréquence réelle)
-- Colorimétrie : `color_space`, `color_transfer`, `color_primaries`, `color_range` (détection **SDR `bt709` vs HDR PQ/HLG/Dolby Vision**, plage `tv` vs `pc`)
-- `bit_rate` du flux vidéo (si disponible)
+- `pix_fmt` & bit depth (e.g. `yuv420p` 8-bit vs `yuv420p10le` 10-bit vs `rgba` / `pal8` with alpha)
+- `r_frame_rate` vs `avg_frame_rate` (**CFR vs VFR** detection + effective frame rate)
+- Colorimetry: `color_space`, `color_transfer`, `color_primaries`, `color_range` (**SDR `bt709` vs HDR PQ/HLG/Dolby Vision**, `tv` vs `pc` range)
+- Video stream `bit_rate` (if available)
 
-### 3.3 Flux Audio (0, 1 ou N pistes)
-- Nombre de pistes audio (`0` = vidéo muette)
-- Pour chaque piste :
+### 3.3 Audio Streams (0, 1, or N tracks)
+- Number of audio tracks (`0` = muted video)
+- For each track:
   - `index`, `codec_name` (aac, opus, mp3, ac3, eac3, dts, flac...)
-  - `sample_rate` (ex. 44100, 48000, 22050...)
+  - `sample_rate` (e.g. 44100, 48000, 22050...)
   - `channels` & `channel_layout` (mono, stereo, 5.1...)
   - `bit_rate`
-  - Tags `language` (ISO 639) et `disposition` (`default`, `forced`, `commentary`...)
+  - `language` tags (ISO 639) and `disposition` (`default`, `forced`, `commentary`...)
 
-### 3.4 Flux Sous-titres & autres
-- Nombre de pistes de sous-titres
-- Pour chaque piste : `codec_name` (texte : `subrip`/`ass`/`webvtt`/`mov_text` vs bitmap : `hdmv_pgs_subtitle`/`dvd_subtitle`), `language`, `disposition`
-- Présence de Closed Captions embarqués dans le flux vidéo (si détecté)
+### 3.4 Subtitle & Other Streams
+- Number of subtitle tracks
+- For each track: `codec_name` (text: `subrip`/`ass`/`webvtt`/`mov_text` vs bitmap: `hdmv_pgs_subtitle`/`dvd_subtitle`), `language`, `disposition`
+- Presence of embedded Closed Captions in the video stream (if detected)
 
 ---
 
-## Étape 4 — Décision sur la normalisation (Matrice de sortie)
+## Step 4 — Normalization Decision (Output Matrix)
 
-À partir des points clés extraits, le moteur produit un **plan de normalisation** déterministe avant de lancer FFmpeg :
+From the extracted key features, the engine produces a deterministic **normalization plan** before launching FFmpeg:
 
-| Décision | Condition typique | Action produite |
+| Decision | Typical Condition | Produced Action |
 | --- | --- | --- |
-| **Rejet** | Fichier non valide, sans vidéo réelle, corruption bloquante ou hors limites | Arrêt immédiat + rapport d'erreur |
-| **Remux léger (`copy`)** *(optionnel selon règle finale)* | Déjà H.264 `yuv420p` 8-bit `bt709`, ≤1080p, ≤30fps CFR, SAR 1:1, sans rotation, audio AAC 44.1/48k stéréo/mono | Copie des flux + `-movflags +faststart` + purge métadonnées |
-| **Transcodage Vidéo + Copie Audio** | Vidéo non conforme (HEVC, >1080p, >30fps, VFR, HDR, rotation, SAR != 1:1, GIF...) mais audio déjà AAC web conforme | Ré-encodage `libx264` + filtres nécessaires, `-c:a copy` |
-| **Transcodage complet** | Vidéo ET audio non conformes (ex. MKV AC3/Opus + HEVC 4K HDR) | Ré-encodage vidéo `libx264` + audio `aac` + filtres |
-| **Vidéo muette** | `0` piste audio détectée | Transcodage vidéo seul (`-an`), sans erreur |
+| **Reject** | Invalid file, no real video, blocking corruption, or out of limits | Immediate stop + error report |
+| **Light Remux (`copy`)** *(optional per final rule)* | Already H.264 `yuv420p` 8-bit `bt709`, ≤1080p, ≤30fps CFR, SAR 1:1, zero rotation, AAC audio 44.1/48k stereo/mono | Stream copy + `-movflags +faststart` + metadata purge |
+| **Video Transcode + Audio Copy** | Non-compliant video (HEVC, >1080p, >30fps, VFR, HDR, rotation, SAR != 1:1, GIF...) but web-compliant AAC audio | `libx264` re-encode + required filters, `-c:a copy` |
+| **Full Transcode** | Both video AND audio non-compliant (e.g. MKV AC3/Opus + HEVC 4K HDR) | `libx264` video + `aac` audio re-encode + filters |
+| **Muted Video** | `0` audio tracks detected | Video-only transcode (`-an`), no error |
 
-### Décisions de filtres générées dynamiquement depuis les points clés
-- **Si `rotate` / `displaymatrix` présent** → appliquer rotation physique + normaliser dimensions finales (portrait/paysage).
-- **Si dimensions > 1080p** → activer downscale proportionnel avec dimensions paires (`-2`), jamais d'upscale.
-- **Si `SAR != 1:1`** → normalisation en pixels carrés (`setsar=1`).
-- **Si `VFR` ou `FPS > 30`** → forcer `CFR` et caper à `30 fps`.
-- **Si `HDR` / `10-bit` détecté** → downscale d'abord, puis pipeline `tone-mapping` vers `SDR bt709` + `yuv420p` (`tv`).
-- **Si canal `alpha` (`rgba`, `yuva420p`, `pal8`)** → compositer sur fond uni avant conversion `yuv420p`.
-- **Si audio > 2 canaux** → downmix stéréo (`-ac 2`) ; si `sample_rate` exotique → ré-échantillonner à `48000` Hz.
-- **Si multi-audio / sous-titres** → appliquer la politique choisie (sélection piste principale / extraction `.vtt` / mux selon décision architecture).
+### Filter Decisions Dynamically Generated from Key Features
+- **If `rotate` / `displaymatrix` present** → apply physical rotation + normalize final dimensions (portrait/landscape).
+- **If dimensions > 1080p** → enable proportional downscale with even dimensions (`-2`), never upscale.
+- **If `SAR != 1:1`** → normalize to square pixels (`setsar=1`).
+- **If `VFR` or `FPS > 30`** → force `CFR` and cap at `30 fps`.
+- **If `HDR` / `10-bit` detected** → downscale first, then `tone-mapping` pipeline to `SDR bt709` + `yuv420p` (`tv`).
+- **If `alpha` channel (`rgba`, `yuva420p`, `pal8`)** → composite onto solid background before `yuv420p` conversion.
+- **If audio > 2 channels** → downmix to stereo (`-ac 2`); if exotic `sample_rate` → resample to `48000` Hz.
+- **If multi-audio / subtitles** → apply chosen policy (select primary/requested track, drop non-web subtitles).

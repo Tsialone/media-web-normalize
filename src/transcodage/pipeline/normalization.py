@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class NormalizationPipeline:
-    """Orchestre la normalisation MP4 Web en flux direct (Option A) ou segmenté."""
+    """Orchestrates Web MP4 normalization in direct stream (Option A) or segmented mode."""
 
     def __init__(self, config: PipelineConfig, runner: CommandRunner) -> None:
         self._config = config
@@ -71,7 +71,7 @@ class NormalizationPipeline:
         split: bool = False,
         on_progress: Callable[[float, str], None] | None = None,
     ) -> NormalizationResult:
-        """Normalise une vidéo en flux direct (défaut) ou en mode segmenté (--parts / --split)."""
+        """Normalize a video in direct stream mode (default) or segmented mode (--parts / --split)."""
         started_at = time.monotonic()
         target_output = (
             Path(output_path)
@@ -95,7 +95,7 @@ class NormalizationPipeline:
         if on_progress is not None:
             on_progress(5.0, "Analyse et contrôle santé")
 
-        # Option A : sans --parts ni --split, aucun découpage intermédiaire (1x disque)
+        # Option A: without --parts or --split, no intermediate splitting (1x disk)
         if not use_split:
             return source.normalize(
                 output_path=target_output,
@@ -135,7 +135,7 @@ class NormalizationPipeline:
                     )
 
                 seg_out = workspace.path_for(f"norm_{segment.index:04d}.mp4")
-                # Pas de +faststart sur les segments intermédiaires : appliqué une seule fois à la fin
+                # No +faststart on intermediate segments: applied once at the end
                 seg_result = segment.normalize(
                     output_path=seg_out,
                     plan=seg_plan,

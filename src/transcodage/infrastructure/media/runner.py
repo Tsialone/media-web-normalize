@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CommandResult:
-    """Résultat brut d'une commande système ffmpeg/ffprobe."""
+    """Raw result of an ffmpeg/ffprobe system command."""
 
     returncode: int
     stdout: str
@@ -24,14 +24,14 @@ class CommandResult:
 
 
 class CommandRunner(Protocol):
-    """Contrat d'exécution des outils média système (facilite l'isolation en tests)."""
+    """Execution contract for system media tools (enables test isolation)."""
 
     def run_ffprobe(
         self,
         args: Sequence[str],
         timeout_seconds: int | None = None,
     ) -> CommandResult:
-        """Exécute ffprobe avec les arguments fournis et retourne le résultat."""
+        """Run ffprobe with the given arguments and return the result."""
         ...
 
     def run_ffmpeg(
@@ -39,12 +39,12 @@ class CommandRunner(Protocol):
         args: Sequence[str],
         timeout_seconds: int | None = None,
     ) -> CommandResult:
-        """Exécute ffmpeg avec les arguments fournis et retourne le résultat."""
+        """Run ffmpeg with the given arguments and return the result."""
         ...
 
 
 class SubprocessMediaRunner:
-    """Implémentation système de CommandRunner via subprocess."""
+    """Subprocess-based system implementation of CommandRunner."""
 
     def __init__(
         self,
@@ -56,12 +56,12 @@ class SubprocessMediaRunner:
 
     @property
     def ffmpeg_binary(self) -> str:
-        """Nom ou chemin du binaire ffmpeg."""
+        """Path or name of the ffmpeg binary."""
         return self._ffmpeg_binary
 
     @property
     def ffprobe_binary(self) -> str:
-        """Nom ou chemin du binaire ffprobe."""
+        """Path or name of the ffprobe binary."""
         return self._ffprobe_binary
 
     def _execute(
@@ -116,7 +116,7 @@ class SubprocessMediaRunner:
         args: Sequence[str],
         timeout_seconds: int | None = None,
     ) -> CommandResult:
-        """Exécute ffprobe via sous-processus avec timeout borné."""
+        """Run ffprobe via subprocess with a bounded timeout."""
         return self._execute(self._ffprobe_binary, args, timeout_seconds)
 
     def run_ffmpeg(
@@ -124,7 +124,7 @@ class SubprocessMediaRunner:
         args: Sequence[str],
         timeout_seconds: int | None = None,
     ) -> CommandResult:
-        """Exécute ffmpeg via sous-processus avec timeout borné."""
+        """Run ffmpeg via subprocess with a bounded timeout."""
         return self._execute(self._ffmpeg_binary, args, timeout_seconds)
 
     @staticmethod
@@ -174,7 +174,7 @@ class SubprocessMediaRunner:
         timeout_seconds: int | None = None,
         on_progress: Callable[[FFmpegProgress], None] | None = None,
     ) -> CommandResult:
-        """Exécute ffmpeg en streamant la progression (-progress pipe:1) avec timeout."""
+        """Run ffmpeg while streaming progress (-progress pipe:1) with timeout."""
         if on_progress is None:
             return self.run_ffmpeg(args, timeout_seconds=timeout_seconds)
 

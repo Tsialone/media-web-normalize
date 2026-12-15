@@ -195,7 +195,7 @@ class WebCompatibilityMatrixTests(unittest.TestCase):
                 "audio.single_track",
             }.issubset(fail_keys)
         )
-        # Avec --lang fra, la piste AAC 48k stéréo 'fra' a été sélectionnée et passe les checks audio
+        # With --lang fra, the 'fra' AAC 48k stereo track was selected and passes audio checks
         audio_codec_check = next(c for c in report.checks if c.key == "audio.codec")
         self.assertEqual(audio_codec_check.status, RequirementStatus.PASS)
 

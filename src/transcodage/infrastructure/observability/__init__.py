@@ -1,4 +1,4 @@
-"""Adaptateurs d'observabilité et journalisation."""
+"""Observability and logging adapters."""
 
 from transcodage.infrastructure.observability.logging import LoggingConfigurator
 

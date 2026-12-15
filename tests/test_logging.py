@@ -107,14 +107,14 @@ class LoggingSystemTests(unittest.TestCase):
             with Workspace.for_segments(config, job_id="ws-log") as ws:
                 self.assertTrue(ws.job_dir.exists())
 
-            # Exerce aussi les logs d'erreur sur SubprocessMediaRunner avec un binaire inexistant
+            # Also exercise error logs on SubprocessMediaRunner with a non-existent binary
             bad_runner = SubprocessMediaRunner(ffmpeg_binary="nonexistent_ffmpeg_bin_xyz")
             try:
                 bad_runner.run_ffmpeg(["-version"])
             except Exception:
                 pass
 
-            # Exerce aussi un échec health check
+            # Also exercise a health check failure
             SourceVideo(self.root / "missing.mp4", config, runner).check_health()
 
         LoggingConfigurator.reset()

@@ -1,4 +1,4 @@
-"""Orchestration des étapes du pipeline."""
+"""Pipeline step orchestration."""
 
 from transcodage.pipeline.inspection import InspectionPipeline, InspectionResult, SegmentInspection
 from transcodage.pipeline.normalization import NormalizationPipeline

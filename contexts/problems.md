@@ -1,168 +1,163 @@
-# Problématiques & Contraintes Techniques — Normalisation MP4 Web
+# Technical Problems & Constraints — Web MP4 Normalization
 
-Ce document recense l'ensemble des contraintes strictes d'une vidéo destinée au web, les problématiques spécifiques liées au **multi-langue (audio) et aux sous-titres dans un `.mp4`**, ainsi que tous les pièges liés aux entrées imprévisibles et aux ressources matérielles limitées (1–2 vCPU, 1–2 Go RAM, sans GPU).
-
----
-
-## 1. Spécifications et caractéristiques strictes d'une vidéo Web (`.mp4`)
-
-Pour qu'un fichier `.mp4` soit lu de manière fiable, fluide et instantanée sur **tous les navigateurs et OS** (Chrome, Firefox, Edge, Safari macOS/iOS, Android WebView) via une balise `<video>`, il doit respecter des contraintes strictes :
-
-### 1.1 Conteneur (ISO BMFF / MP4)
-- **Atome `moov` en début de fichier (`-movflags +faststart`)** :
-  - Sans `faststart`, l'index (`moov`) est écrit à la fin du fichier après les données média (`mdat`). Le navigateur doit télécharger la fin via des requêtes HTTP Range (ou tout le fichier si le serveur ne gère pas `Accept-Ranges`) avant même d'afficher la première image.
-  - **Impact ressource** : `+faststart` réécrit le fichier final en déplaçant `moov` au début, ce qui nécessite temporairement **~2x la taille du fichier de sortie** sur disque.
-- **Compatibilité HTTP** : le serveur qui délivrera le MP4 final devra supporter les requêtes `HTTP 206 Partial Content` (`Accept-Ranges: bytes`) et le bon `Content-Type: video/mp4` pour permettre le *seeking* (avance rapide).
-
-### 1.2 Flux Vidéo (H.264 / AVC)
-- **Codec** : `H.264` (`libx264`). HEVC/H.265 n'est pas supporté universellement selon l'OS/navigateur ; AV1 est trop coûteux en CPU sans matériel dédié et absent d'anciens appareils iOS.
-- **Profil & Niveau (Profile & Level)** :
-  - **High@L4.0 / L4.1** (ou **Main@L3.1/L4.0** pour compatibilité maximale avec très vieux appareils).
-  - Un nombre de *reference frames* (`ref`) trop élevé ou un Level > 4.2 peut faire échouer le décodage matériel sur mobile/iOS/Smart TV.
-- **Format de pixels & sous-échantillonnage** : **`yuv420p` (8-bit, 4:2:0)** strictement obligatoire.
-  - Les formats `yuv420p10le` (10-bit), `yuv422p`, `yuv444p` ou `rgb` provoquent des écrans noirs, des crashs de décodeur ou l'impossibilité de lire dans Safari/iOS et beaucoup de mobiles Android.
-- **Dimensions paires & ratio pixels (SAR/PAR)** :
-  - Largeur et hauteur doivent être **divisibles par 2** (idéalement multiples de 2 minimum, voire 4/8 pour l'efficacité).
-  - **Pixels carrés (`SAR = 1:1`)** : certaines sources (anciens formats DV, MPEG-2, MKV anamorphiques) ont des pixels rectangulaires. Sans normalisation (`setsar=1` après mise à l'échelle selon le DAR), certains lecteurs web étirent l'image.
-- **Orientation / Rotation physique** :
-  - Les smartphones enregistrent souvent en paysage avec une métadonnée de rotation (`displaymatrix` / tag `rotate: 90/180/270`).
-  - Il faut appliquer physiquement la rotation aux pixels et supprimer la métadonnée de rotation (attention : l'ordre entre auto-rotation et filtres `scale` doit être maîtrisé pour ne pas inverser largeur/hauteur max sur une vidéo portrait).
-- **Fréquence d'images constante (CFR)** :
-  - Les captures d'écran et téléphones génèrent du **VFR (Variable Frame Rate)**. Le VFR provoque des désynchronisations audio/vidéo et des bugs de seek sur le web.
-  - Il faut forcer un **CFR** plafonné (ex. ≤ 30 fps).
-- **Structure GOP / Keyframes (Seeking fluide)** :
-  - Par défaut, `x264` peut espacer les *keyframes* (IDR) jusqu'à 250 images (~8–10 s à 30 fps). Cela rend le curseur de lecture lent et imprécis dans `<video>`.
-  - Il faut des keyframes régulières (ex. toutes les **2 à 4 secondes** : `-g 60` à 30 fps, ou `-force_key_frames`).
-- **Colorimétrie & Plage dynamique** :
-  - Espace couleur web standard : **SDR 8-bit `BT.709`**, plage **TV/Limited (`tv`)** (valeurs 16–235) plutôt que Full/PC (`pc`/`yuvj420p`), correctement taggué (`color_primaries=bt709`, `color_trc=bt709`, `colorspace=bt709`, `color_range=tv`).
-  - Les vidéos HDR (iPhone Dolby Vision, HLG, HDR10 PQ) non converties apparaissent **délavées, grisâtres, surexposées ou violettes/vertes** (cas typique du Dolby Vision Profil 5).
-- **Plafonnement des pics de débit (VBV)** :
-  - Un encodage `CRF` pur peut créer des pics à 15–30 Mbps sur des scènes complexes (eau, confettis, feuillage, bruit), provoquant du buffering sur connexion 4G/moyenne. Il faut borner via `maxrate` + `bufsize` (Constrained CRF).
-
-### 1.3 Flux Audio
-- **Codec** : **AAC-LC** (`aac`). AC-3, E-AC-3, DTS, FLAC ou PCM ne sont pas lus de façon homogène par les navigateurs dans un MP4.
-- **Fréquence d'échantillonnage** : **44 100 Hz ou 48 000 Hz** (éviter 8 kHz, 22.05 kHz, 96 kHz qui causent des erreurs Web Audio / Safari).
-- **Canaux** : **Mono (1.0) ou Stéréo (2.0)**. Les sources 5.1 / 7.1 doivent être downmixées proprement en stéréo (`-ac 2`), sinon le canal central (voix) peut disparaître ou le flux être rejeté.
-- **Volume / Loudness** : écarts importants entre vidéos utilisateurs ; nécessite de décider entre normalisation audio (EBU R128) et coût CPU/RAM associé.
+This document lists all strict constraints for a web-targeted video, specific issues related to **multi-language audio and subtitles in an `.mp4`**, as well as pitfalls from unpredictable inputs and limited hardware resources (1–2 vCPU, 1–2 GB RAM, no GPU).
 
 ---
 
-## 2. Problématiques du Multi-Langue (Audio) et des Sous-Titres dans un `.mp4`
+## 1. Strict Specifications & Characteristics of a Web Video (`.mp4`)
 
-C'est l'un des sujets les plus piégeux du développement vidéo web. **Ce qui fonctionne dans VLC échoue souvent dans un navigateur avec `<video src="video.mp4">`.**
+For an `.mp4` file to play reliably, smoothly, and instantaneously across **all browsers and OSes** (Chrome, Firefox, Edge, Safari macOS/iOS, Android WebView) via a `<video>` tag, it must meet strict constraints:
 
-### 2.1 Problématiques des pistes audio multi-langues dans un `.mp4`
+### 1.1 Container (ISO BMFF / MP4)
+- **`moov` atom at the start of the file (`-movflags +faststart`)**:
+  - Without `faststart`, the index (`moov`) is written at the end of the file after the media data (`mdat`). The browser must download the end via HTTP Range requests (or the entire file if the server does not support `Accept-Ranges`) before displaying the first frame.
+  - **Resource impact**: `+faststart` rewrites the final file by moving `moov` to the beginning, temporarily requiring **~2x the output file size** on disk.
+- **HTTP compatibility**: the server delivering the final MP4 should support `HTTP 206 Partial Content` (`Accept-Ranges: bytes`) and the proper `Content-Type: video/mp4` to allow seeking.
 
-1. **Support navigateur quasi nul en MP4 progressif** :
-   - Même si un `.mp4` contient plusieurs pistes audio AAC tagguées (`fra`, `eng`, `spa`) avec les bons champs `language` et `disposition` :
-     - **Chrome, Edge et Firefox** n'affichent **aucun sélecteur de piste audio** dans les contrôles natifs de `<video src="...mp4">`.
-     - L'API JavaScript `video.audioTracks` est **désactivée par défaut** dans Chrome (derrière flag expérimental) et non exposée de manière fiable pour un MP4 progressif.
-     - Seul **Safari / iOS** gère nativement le changement de piste audio dans un `.mp4`.
-   - **Conséquence** : sur Chrome/Firefox/Android, l'utilisateur n'entendra que la piste par défaut et **ne pourra pas changer de langue** avec un simple `.mp4`.
+### 1.2 Video Stream (H.264 / AVC)
+- **Codec**: `H.264` (`libx264`). HEVC/H.265 is not universally supported across all OSes/browsers; AV1 is too CPU-expensive without hardware acceleration and missing on older iOS devices.
+- **Profile & Level**:
+  - **High@L4.0 / L4.1** (or **Main@L3.1/L4.0** for maximum compatibility with very old devices).
+  - Too many reference frames (`ref`) or Level > 4.2 can cause hardware decoding failures on mobile/iOS/Smart TV.
+- **Pixel format & chroma subsampling**: **`yuv420p` (8-bit, 4:2:0)** strictly mandatory.
+  - `yuv420p10le` (10-bit), `yuv422p`, `yuv444p`, or `rgb` cause black screens, decoder crashes, or playback failures on Safari/iOS and many Android devices.
+- **Even dimensions & pixel aspect ratio (SAR/PAR)**:
+  - Width and height must be **divisible by 2** (ideally multiples of 2 minimum, or 4/8 for efficiency).
+  - **Square pixels (`SAR = 1:1`)**: some sources (legacy DV, MPEG-2, anamorphic MKV) have rectangular pixels. Without normalization (`setsar=1` after scaling according to DAR), some web players stretch the image.
+- **Orientation / Physical rotation**:
+  - Smartphones often record in landscape with a rotation metadata tag (`displaymatrix` / `rotate: 90/180/270`).
+  - Rotation must be physically applied to pixels and the rotation metadata removed (note: the order between auto-rotation and `scale` filters must be controlled so max width/height are not swapped on portrait videos).
+- **Constant Frame Rate (CFR)**:
+  - Screen recordings and phones generate **VFR (Variable Frame Rate)**. VFR causes audio/video desync and seek bugs on the web.
+  - Force a capped **CFR** (e.g. ≤ 30 fps).
+- **GOP structure / Keyframes (smooth seeking)**:
+  - By default, `x264` can space keyframes (IDR) up to 250 frames apart (~8–10s at 30 fps), making scrubbing slow and imprecise in `<video>`.
+  - Regular keyframes are needed (e.g. every **2 to 4 seconds**: `-g 60` at 30 fps, or `-force_key_frames`).
+- **Colorimetry & Dynamic Range**:
+  - Standard web color space: **SDR 8-bit `BT.709`**, **TV/Limited (`tv`)** range (16–235) rather than Full/PC (`pc`/`yuvj420p`), properly tagged (`color_primaries=bt709`, `color_trc=bt709`, `colorspace=bt709`, `color_range=tv`).
+  - Unconverted HDR videos (iPhone Dolby Vision, HLG, HDR10 PQ) appear **washed out, grayish, overexposed, or purple/green** (typical of Dolby Vision Profile 5).
+- **Bitrate peak capping (VBV)**:
+  - Pure `CRF` encoding can spike to 15–30 Mbps on complex scenes (water, confetti, foliage, noise), causing buffering on 4G/average connections. Cap via `maxrate` + `bufsize` (Constrained CRF).
 
-2. **Pistes par défaut et disposition (`disposition`)** :
-   - Si plusieurs pistes ont le flag `default`, ou aucune, certains lecteurs jouent toutes les pistes simultanément (Safari/QuickTime parfois) ou choisissent arbitrairement la première piste physique.
-   - Les métadonnées de langue d'entrée sont souvent absentes (`und` = undetermined), mal codées (ISO 639-1 `fr` vs ISO 639-2 `fra`/`fre`) ou incohérentes entre canaux (ex. piste 1 = 5.1 anglais, piste 2 = stéréo français, piste 3 = commentaire réalisateur).
-
-3. **Poids du fichier** :
-   - Chaque piste audio supplémentaire ajoute ~96–128 kbps (~0.7 à 1 Mo/min). Multiplier les pistes dans un même MP4 alourdit le téléchargement initial pour tous les utilisateurs, même ceux qui n'écoutent qu'une langue.
-
-4. **Pistes possibles pour résoudre le multi-langue audio** :
-   - **Option A — Rester en MP4 pur mono-piste (ou 1 MP4 par langue)** : si l'usage est un lecteur `<video>` standard sans player JS avancé, ou si l'on génère un MP4 par langue / sélectionne uniquement la piste principale.
-   - **Option B — Passer en HLS (`.m3u8`) / DASH (`.mpd`) pour le multi-langue** : c'est le **standard web réel** pour le multi-audio (`hls.js` / `shaka-player` / Safari natif). Mais cela sort du livrable "un seul fichier `.mp4`".
-   - **Option C — Muxer toutes les pistes dans le `.mp4` (usage mixte téléchargement/Safari)** + extraire les pistes audio séparées ou servir via HLS/MSE si un player web doit permettre le switch.
-
----
-
-### 2.2 Problématiques des sous-titres dans un `.mp4`
-
-1. **Incompatibilité du format natif MP4 (`mov_text` / `tx3g`) sur le web** :
-   - Le seul format de sous-titres texte standardisé à l'intérieur d'un `.mp4` est **`mov_text` (`tx3g`)**.
-   - Or, **Chrome, Firefox et Edge ignorent généralement les pistes `mov_text` embarquées** dans une balise `<video src="video.mp4">` (ni bouton CC, ni `video.textTracks`). Seul Safari/QuickTime/VLC les lit nativement depuis le MP4.
-
-2. **Formats sources incompatibles avec le MP4** :
-   - **Sous-titres graphiques / bitmap** (`PGS` des Blu-ray, `VobSub/dvd_subtitle` des DVD/MKV, `dvb_subtitle`) : **impossibles à convertir en texte** (`mov_text` ou `.vtt`) avec FFmpeg seul. Il faut soit les incruster (*burn-in*) dans l'image, soit exécuter un moteur OCR (lourd, lent, faillible).
-   - **Sous-titres stylés `.ass` / `.ssa`** (karaoké, positions multiples, polices personnalisées, effets) :
-     - Convertis en `mov_text` ou `WebVTT`, **toute la mise en forme avancée est perdue** (et les textes superposés peuvent devenir illisibles).
-     - En *burn-in*, la librairie `libass` exige que les **polices de caractères** soient installées sur le système (sinon caractères remplacés par des carrés `□□□` ou une police par défaut moche), et le rendu consomme plus de CPU.
-   - **Closed Captions embarqués dans le flux vidéo (`EIA-608` / `CEA-708`)** : présents dans certains flux TV/MP4, invisibles en tant que flux séparé sans extraction spécifique (`reformat_text` / `ccextractor`).
-
-3. **Problèmes d'encodage, de timing et de syntaxe** :
-   - Beaucoup de fichiers `.srt` sont encodés en `Windows-1252`, `ISO-8859-1` ou `UTF-16` avec/sans BOM au lieu de `UTF-8` -> échec FFmpeg ou caractères accentués corrompus (`Ã©`).
-   - Timestamps qui se chevauchent, négatifs, ou décalés par rapport au `start_time` de la vidéo après trim/transcodage.
-
-4. **Les 3 stratégies possibles pour les sous-titres (et leurs compromis)** :
-   - **Stratégie 1 — Sidecar WebVTT (`.vtt`) + `<track>` HTML5 (recommandée pour le web)** :
-     - Extraction/conversion des pistes texte (`.srt`, `.ass`, `mov_text`) vers des fichiers `.vtt` externes par langue (`video.fr.vtt`, `video.en.vtt`).
-     - Compatibilité **100 % universelle** avec `<video>` + `<track kind="subtitles">`, activable/désactivable, multi-langue natif, zéro ré-encodage vidéo nécessaire pour modifier un sous-titre.
-     - *Limites* : plusieurs fichiers à gérer au lieu d'un seul `.mp4` ; ne gère pas les sous-titres bitmap sans OCR ni le style complexe `.ass`.
-   - **Stratégie 2 — Incrustation (*Burn-in / Hardsub*) dans la vidéo** :
-     - Compatible partout (même sans support lecteur), préserve le style `.ass`.
-     - *Limites* : **incompatible avec le multi-langue** (1 seule langue figée dans les pixels), impossible à désactiver, dégrade légèrement la compression (bords nets du texte = plus de bitrate), nécessite des polices installées, impossible sur sous-titres bitmap si l'overlay échoue/coûte cher.
-   - **Stratégie 3 — Embarqué `mov_text` dans le `.mp4`** :
-     - Utile uniquement si le fichier est destiné à être téléchargé (VLC, QuickTime, iOS) ou combiné avec une extraction `.vtt` pour le web.
+### 1.3 Audio Stream
+- **Codec**: **AAC-LC** (`aac`). AC-3, E-AC-3, DTS, FLAC, or PCM are not consistently playable by browsers inside MP4.
+- **Sample rate**: **44,100 Hz or 48,000 Hz** (avoid 8 kHz, 22.05 kHz, 96 kHz which cause Web Audio / Safari errors).
+- **Channels**: **Mono (1.0) or Stereo (2.0)**. 5.1 / 7.1 sources must be cleanly downmixed to stereo (`-ac 2`), otherwise the center channel (dialogue) may vanish or the stream may be rejected.
+- **Volume / Loudness**: large variations across user videos; requires deciding between audio normalization (EBU R128) and its CPU/RAM cost.
 
 ---
 
-## 3. Problématiques liées aux sources imprévisibles ("n'importe quelle vidéo")
+## 2. Multi-Language (Audio) and Subtitle Issues in an `.mp4`
 
-### 3.1 Sources corrompues, piégées ou non-vidéo
-- **Extension trompeuse** : fichier renommé `.mp4` qui est en réalité du HTML, du SVG, un ZIP, ou une image fixe.
-- **Images animées (`GIF`, `WebP` animé, `APNG`)** :
-  - Pas de piste audio.
-  - Palette indexée (`pal8`) ou **canal alpha (transparence `rgba` / `yuva420p`)** : H.264 ne supporte pas la transparence. Sans compositing sur un fond (noir/blanc), le canal alpha est ignoré ou donne des artefacts visuels.
-  - Délais par image très variables (ex. 100 fps ou 1 frame toutes les 3 secondes) pouvant perturber le calcul de FPS/CRF.
-- **Flux multiples ou inattendus dans un conteneur** :
-  - Présence d'une pochette intégrée (`attached_pic` / MJPEG) détectée comme un flux vidéo par FFmpeg -> sans filtrage strict (`-map 0:v:0` en excluant `attached_pic`, ou sélection par `ffprobe`), FFmpeg tente d'encoder l'image fixe ou échoue.
-  - Flux de données (`tmcd` timecode Apple, `bin_data`, chapitres) : certains flux `data` font planter le muxer MP4 s'ils sont copiés aveuglément (`-map 0`).
-  - **Piège chapitres MKV/MOV → MP4 (`Referenced QT chapter track not found`)** : mapper uniquement vidéo/audio avec `-sn -dn` *(et/ou `-map_metadata -1`)* **sans `-map_chapters -1`** pousse le muxer MP4/MOV de FFmpeg à écrire une référence de piste de chapitres QuickTime orpheline. À la relecture (`ffmpeg -v error -xerror`), le MP4 échoue avec `Referenced QT chapter track not found`. **Règle appliquée** : toujours inclure **`-map_chapters -1`** lors de la normalisation, du découpage en segments et de la concaténation.
-- **Changement de résolution en cours de vidéo** :
-  - Certaines captures WebM/TS/concaténations changent de dimensions en plein milieu -> le filtre `scale` doit forcer une taille constante de sortie pour éviter le crash de `libx264`.
-- **Décalages de timestamps (`start_time != 0`, PTS négatifs, B-frames corrompues)** :
-  - Désynchronisation audio/vidéo progressive ou au tout début de la vidéo.
+This is one of the trickiest areas of web video engineering. **What works in VLC often fails in a browser with `<video src="video.mp4">`.**
 
-### 3.2 Conversion HDR / 10-bit vers SDR 8-bit (Cas critique iPhone / Caméras modernes)
-- **Variété des formats HDR** : HLG (iPhone), PQ / HDR10, Dolby Vision (Profils 5, 8.1, 8.4).
-  - **Piège Dolby Vision Profil 5** : utilise l'espace colorimétrique propriétaire `IPTPQc2` sans couche de base SDR compatible ; un simple `tonemap` classique produit une image violette/verte s'il n'est pas géré par `libplacebo` ou un build FFmpeg compatible DoVi (souvent absent des paquets FFmpeg standards des distributions Linux !).
-- **Coût CPU énorme du tone-mapping** :
-  - La chaîne `zscale -> tonemap=hable/mobius -> zscale -> format=yuv420p` en logiciel sur **1–2 vCPU** peut être **3x à 10x plus lente** que l'encodage H.264 lui-même si appliquée en 4K.
-  - **Ordre des filtres crucial** : il faut impérativement **downscaler vers ≤ 1080p avant** (ou pendant la première étape `zscale`) d'appliquer le tone-mapping, et vérifier que le binaire FFmpeg embarque bien `libzimg` (`zscale`) !
-- **Faux positifs / métadonnées manquantes** : certaines vidéos 10-bit sont en réalité du SDR (`bt709` 10-bit) -> appliquer un tone-mapping HDR dessus les rendrait trop sombres et saturées.
+### 2.1 Multi-language audio issues in an `.mp4`
 
-### 3.3 Confidentialité & Métadonnées
-- Les vidéos mobiles contiennent souvent des **coordonnées GPS**, modèle d'appareil, identifiants logiciels.
-- Si on supprime tout avec `-map_metadata -1`, on risque de perdre aussi les tags `language` des pistes audio/sous-titres s'ils ne sont pas ré-appliqués explicitement par flux (`-metadata:s:a:0 language=fra`).
+1. **Near-zero browser support in progressive MP4**:
+   - Even if an `.mp4` contains multiple tagged AAC audio tracks (`fra`, `eng`, `spa`) with proper `language` and `disposition` fields:
+     - **Chrome, Edge, and Firefox** display **no audio track selector** in native `<video src="...mp4">` controls.
+     - The `video.audioTracks` JS API is **disabled by default** in Chrome (behind an experimental flag) and not reliably exposed for progressive MP4.
+     - Only **Safari / iOS** natively supports switching audio tracks inside an `.mp4`.
+   - **Consequence**: on Chrome/Firefox/Android, the user only hears the default track and **cannot switch languages** with a plain `.mp4`.
+
+2. **Default tracks and `disposition`**:
+   - If multiple tracks have the `default` flag, or none do, some players play all tracks simultaneously (Safari/QuickTime sometimes) or arbitrarily pick the first physical track.
+   - Input language metadata is often missing (`und` = undetermined), inconsistently coded (ISO 639-1 `fr` vs ISO 639-2 `fra`/`fre`), or inconsistent across channels (e.g. track 1 = 5.1 English, track 2 = stereo French, track 3 = director commentary).
+
+3. **File size**:
+   - Each extra audio track adds ~96–128 kbps (~0.7 to 1 MB/min), increasing initial download size for all users.
+
+4. **Possible approaches for multi-language audio**:
+   - **Option A — Stay pure single-track MP4 (or 1 MP4 per language)**: if using a standard `<video>` player without an advanced JS player, or generating one MP4 per language / selecting only the main track.
+   - **Option B — Move to HLS (`.m3u8`) / DASH (`.mpd`)**: the **real web standard** for multi-audio (`hls.js` / `shaka-player` / native Safari), but outside the "single `.mp4` file" deliverable.
+   - **Option C — Mux all tracks into `.mp4` (mixed download/Safari use)** + extract separate audio tracks or serve via HLS/MSE if a web player needs switching.
 
 ---
 
-## 4. Problématiques liées aux ressources limitées (1–2 vCPU, 1–2 Go RAM, sans GPU)
+### 2.2 Subtitle issues in an `.mp4`
 
-### 4.1 Risque d'OOM (Out-Of-Memory Kill)
-- Un processus `ffmpeg` décodant du **4K/8K HEVC/AV1** + filtres complexes (`zscale`, `loudnorm`, `subtitles`) + `x264` lookahead (`rc-lookahead=40..60`) + file Python/FastAPI en parallèle peut facilement dépasser **1–1.5 Go de RAM** et se faire tuer par l'OOM killer du noyau Linux.
-- **Le `loudnorm` en 1 passe vs 2 passes** : la version 2 passes est précise mais impose de lire le flux deux fois ; un buffer mal maîtrisé augmente la RAM/temps I/O.
+1. **Incompatibility of native MP4 subtitles (`mov_text` / `tx3g`) on the web**:
+   - The only standardized text subtitle format inside an `.mp4` is **`mov_text` (`tx3g`)**.
+   - However, **Chrome, Firefox, and Edge generally ignore embedded `mov_text` tracks** in `<video src="video.mp4">` (no CC button, no `video.textTracks`). Only Safari/QuickTime/VLC read them natively from MP4.
 
-### 4.2 Saturation CPU & Head-of-Line Blocking
-- Sur 1–2 vCPU :
-  - Un preset `slow` ou `medium` sur du 1080p (et pire en 4K -> 1080p) peut tourner à **0.1x–0.4x du temps réel** (10 min de vidéo = 25 à 100 min d'encodage !).
-  - Avec **1 job à la fois**, une vidéo longue (ex. 1 heure) bloque toute la file d'attente pour tous les autres utilisateurs (*head-of-line blocking*).
-  - Sans limitation de `-threads` et de priorité (`nice` / `ionice`), FFmpeg peut rendre l'API FastAPI ou le serveur SSH totalement injoignables pendant l'encodage.
+2. **Source formats incompatible with MP4**:
+   - **Graphical / bitmap subtitles** (`PGS` from Blu-ray, `VobSub/dvd_subtitle` from DVD/MKV, `dvb_subtitle`): **cannot be converted to text** (`mov_text` or `.vtt`) with FFmpeg alone. They require either burn-in or an OCR engine (heavy, slow, error-prone).
+   - **Styled `.ass` / `.ssa` subtitles** (karaoke, multiple positions, custom fonts, effects):
+     - Converted to `mov_text` or `WebVTT`, **all advanced styling is lost** (and overlapping text can become unreadable).
+     - With burn-in, `libass` requires **system fonts** to be installed (otherwise characters turn into `□□□` boxes or a fallback font), and rendering consumes more CPU.
+   - **Embedded Closed Captions in the video stream (`EIA-608` / `CEA-708`)**: present in some TV/MP4 streams, invisible as a separate stream without specific extraction (`reformat_text` / `ccextractor`).
 
-### 4.3 Saturation Disque & Fuites de fichiers temporaires
-- À tout moment, un job peut nécessiter jusqu'à **3x à 4x la taille finale** (fichier source + sortie encodée + réécriture `faststart` + éventuels sous-titres extraits).
-- Si le worker crash (`SIGKILL` / redémarrage conteneur / timeout), les fichiers dans `/tmp` restent et finissent par remplir le VPS jusqu'à bloquer tout le système.
+3. **Encoding, timing, and syntax issues**:
+   - Many `.srt` files are encoded in `Windows-1252`, `ISO-8859-1`, or `UTF-16` with/without BOM instead of `UTF-8` -> FFmpeg failure or corrupted accents (`Ã©`).
+   - Overlapping, negative, or shifted timestamps relative to video `start_time` after trim/transcode.
 
-### 4.4 Effet pervers : fichier de sortie plus lourd que l'entrée
-- Si l'entrée est déjà une vidéo web très compressée (ex. 720p H.264 à 400 kbps, ou AV1/HEVC ultra-compressé), ré-encoder aveuglément à `CRF 23` ou `24` peut produire un MP4 **2x plus gros** que l'original tout en dégradant la qualité (perte générationnelle).
-- **Problématique du "Smart Copy / Skip"** : faut-il copier le flux sans ré-encodage (`-c:v copy`) si la source respecte déjà strictement toutes les specs web (H.264 `yuv420p` 8-bit, ≤1080p, ≤30fps, CFR, `bt709`, pas de pics bitrate abusifs) ? (Attention : en `-c:v copy`, on ne corrige ni les keyframes trop espacées ni les pics de débit).
+4. **3 possible subtitle strategies (and their trade-offs)**:
+   - **Strategy 1 — WebVTT sidecars (`.vtt`) + HTML5 `<track>` (recommended for web)**:
+     - Extract/convert text tracks (`.srt`, `.ass`, `mov_text`) to external `.vtt` files per language (`video.fr.vtt`, `video.en.vtt`).
+     - **100% universal** compatibility with `<video>` + `<track kind="subtitles">`, toggleable, native multi-language, zero video re-encoding to update subtitles.
+     - *Limits*: multiple files to manage instead of a single `.mp4`; does not handle bitmap subtitles without OCR or complex `.ass` styling.
+   - **Strategy 2 — Burn-in (Hardsub) into the video**:
+     - Compatible everywhere, preserves `.ass` styling.
+     - *Limits*: **incompatible with multi-language** (only 1 language baked into pixels), cannot be turned off, slightly hurts compression, requires installed fonts, expensive/fragile on bitmap subtitles.
+   - **Strategy 3 — Embedded `mov_text` in `.mp4`**:
+     - Useful only if the file is meant to be downloaded (VLC, QuickTime, iOS) or combined with `.vtt` extraction for the web.
 
 ---
 
-## 5. Synthèse des décisions clés à trancher ensuite
+## 3. Issues with Unpredictable Sources ("Any Video")
 
-Avant de rédiger l'architecture ou le profil FFmpeg, les problématiques ci-dessus imposent de trancher explicitement :
-1. **Stratégie Multi-Audio & Sous-titres** :
-   - Veut-on **strictement un unique `.mp4`** (auquel cas multi-audio et `mov_text` ne fonctionneront pas sur Chrome/Firefox pour le switch web), **ou** un bundle `.mp4` + fichiers `.vtt` externes (pour sous-titres universels), **ou** passer à du multi-rendition / HLS pour le multi-langue ?
-   - Que faire des sous-titres graphiques (PGS/VobSub) et `.ass` : ignorer, *burn-in* de la piste principale, ou rejeter/avertir ?
-2. **Politique sur les vidéos déjà conformes** : ré-encodage systématique (normalisation garantie) vs *remux* rapide (`-c copy` + `faststart`) quand déjà conforme ?
-3. **Limites strictes anti-abus** : durée max acceptée, taille fichier max en entrée, résolution max en entrée (ex. refuser > 4K ?), timeout max par job.
-4. **Budget qualité / vitesse CPU** : choix du compromis `preset` (`veryfast` / `faster` / `superfast`) et `CRF` + `maxrate` adapté à 1–2 vCPU.
+### 3.1 Corrupted, tricky, or non-video sources
+- **Misleading extension**: file renamed to `.mp4` that is actually HTML, SVG, ZIP, or a still image.
+- **Animated images (`GIF`, animated `WebP`, `APNG`)**:
+  - No audio track.
+  - Indexed palette (`pal8`) or **alpha channel (`rgba` / `yuva420p` transparency)**: H.264 does not support transparency. Without compositing onto a solid background (black/white), alpha is dropped or produces visual artifacts.
+  - Highly variable frame delays (e.g. 100 fps or 1 frame every 3 seconds) that can skew FPS/CRF calculation.
+- **Multiple or unexpected streams in a container**:
+  - Embedded cover art (`attached_pic` / MJPEG) detected as a video stream by FFmpeg -> without strict filtering (`-map 0:v:0` excluding `attached_pic`, or `ffprobe` selection), FFmpeg tries to encode the still image or fails.
+  - Data streams (`tmcd` Apple timecode, `bin_data`, chapters): certain `data` streams crash the MP4 muxer if blindly copied (`-map 0`).
+  - **MKV/MOV → MP4 chapters pitfall (`Referenced QT chapter track not found`)**: mapping only video/audio with `-sn -dn` *(and/or `-map_metadata -1`)* **without `-map_chapters -1`** causes FFmpeg's MP4/MOV muxer to write an orphaned QuickTime chapter track reference. On verification (`ffmpeg -v error -xerror`), the MP4 fails with `Referenced QT chapter track not found`. **Applied rule**: always include **`-map_chapters -1`** during normalization, segment splitting, and concatenation.
+- **Mid-stream resolution changes**:
+  - Some WebM/TS captures or concatenations change dimensions mid-stream -> the `scale` filter must force a constant output size to prevent `libx264` from crashing.
+- **Timestamp offsets (`start_time != 0`, negative PTS, corrupted B-frames)**:
+  - Progressive or initial audio/video desynchronization.
+
+### 3.2 HDR / 10-bit to SDR 8-bit conversion (Critical iPhone / Modern Camera Case)
+- **Variety of HDR formats**: HLG (iPhone), PQ / HDR10, Dolby Vision (Profiles 5, 8.1, 8.4).
+  - **Dolby Vision Profile 5 pitfall**: uses the proprietary `IPTPQc2` color space with no SDR-compatible base layer; a standard `tonemap` produces a purple/green image unless handled by `libplacebo` or a DoVi-capable FFmpeg build (often missing from standard Linux distro packages!).
+- **Huge CPU cost of tone-mapping**:
+  - Software `zscale -> tonemap=hable/mobius -> zscale -> format=yuv420p` on **1–2 vCPU** can be **3x to 10x slower** than H.264 encoding itself if run at 4K.
+  - **Crucial filter order**: you must **downscale to ≤ 1080p before** (or during the first `zscale` step) applying tone-mapping, and verify that the FFmpeg binary includes `libzimg` (`zscale`)!
+- **False positives / missing metadata**: some 10-bit videos are actually SDR (`bt709` 10-bit) -> applying HDR tone-mapping makes them too dark and oversaturated.
+
+### 3.3 Privacy & Metadata
+- Mobile videos often contain **GPS coordinates**, device model, and software identifiers.
+- Stripping everything with `-map_metadata -1` risks also removing `language` tags on audio/subtitle streams unless explicitly re-applied per stream (`-metadata:s:a:0 language=fra`).
+
+---
+
+## 4. Limited Resource Issues (1–2 vCPU, 1–2 GB RAM, no GPU)
+
+### 4.1 OOM (Out-Of-Memory Kill) Risk
+- An `ffmpeg` process decoding **4K/8K HEVC/AV1** + complex filters (`zscale`, `loudnorm`, `subtitles`) + `x264` lookahead (`rc-lookahead=40..60`) can easily exceed **1–1.5 GB RAM** and get killed by the Linux OOM killer.
+- **1-pass vs 2-pass `loudnorm`**: 2-pass is accurate but requires reading the stream twice; poorly bounded buffers increase RAM/I/O time.
+
+### 4.2 CPU Saturation & Head-of-Line Blocking
+- On 1–2 vCPU:
+  - A `slow` or `medium` preset on 1080p (and worse on 4K -> 1080p) can run at **0.1x–0.4x realtime** (10 min of video = 25 to 100 min of encoding!).
+  - Without limiting `-threads` and process priority (`nice` / `ionice`), FFmpeg can make the host or SSH unresponsive during encoding.
+
+### 4.3 Disk Saturation & Temporary File Leaks
+- At any time, a job can require up to **3x to 4x the final size** (source file + encoded output + `faststart` rewrite + extracted subtitles).
+- If the process crashes (`SIGKILL` / timeout), files in `/tmp` remain and can fill up the disk until the system locks up.
+
+### 4.4 Counterproductive Effect: Output Larger than Input
+- If the input is already a heavily compressed web video (e.g. 720p H.264 at 400 kbps, or ultra-compressed AV1/HEVC), blindly re-encoding at `CRF 23` or `24` can produce an MP4 **2x larger** than the original while degrading quality (generational loss).
+- **"Smart Copy / Skip" question**: should we copy the stream without re-encoding (`-c:v copy`) when the source already strictly meets all web specs (H.264 `yuv420p` 8-bit, ≤1080p, ≤30fps CFR, `bt709`, no excessive bitrate spikes)? (Note: `-c:v copy` cannot fix sparse keyframes or bitrate spikes.)
+
+---
+
+## 5. Summary of Key Decisions
+1. **Multi-Audio & Subtitle Strategy**: strict single `.mp4` (mono-audio, no embedded subtitles) vs `.mp4` + external `.vtt` sidecars vs HLS.
+2. **Policy for already-compliant videos**: systematic re-encoding vs fast *remux* (`-c copy` + `faststart`).
+3. **Strict anti-abuse limits**: max accepted duration, max input file size, max input resolution, max timeout per job.
+4. **CPU speed / quality budget**: choice of `preset` (`veryfast` / `faster` / `superfast`) and `CRF` + `maxrate` tuned for 1–2 vCPU.

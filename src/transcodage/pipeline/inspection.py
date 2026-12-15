@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class SegmentInspection:
-    """Résultat d'inspection d'un segment vidéo."""
+    """Inspection result for a single video segment."""
 
     segment: VideoSegment
     health: HealthReport
@@ -24,14 +24,14 @@ class SegmentInspection:
 
 @dataclass(frozen=True)
 class InspectionResult:
-    """Résultat global produit par le pipeline d'inspection."""
+    """Overall result produced by the inspection pipeline."""
 
     source_path: Path
     segments: tuple[SegmentInspection, ...]
 
 
 class InspectionPipeline:
-    """Orchestre le découpage, la vérification de santé et l'extraction de profil."""
+    """Orchestrates splitting, health checking, and profile extraction."""
 
     def __init__(self, config: PipelineConfig, runner: CommandRunner) -> None:
         self._config = config
@@ -39,12 +39,12 @@ class InspectionPipeline:
 
     @property
     def config(self) -> PipelineConfig:
-        """Configuration utilisée par le pipeline."""
+        """Return the pipeline configuration."""
         return self._config
 
     @property
     def runner(self) -> CommandRunner:
-        """Exécuteur média utilisé par le pipeline."""
+        """Return the media command runner."""
         return self._runner
 
     def inspect(
@@ -54,7 +54,7 @@ class InspectionPipeline:
         job_id: str | None = None,
         cleanup: bool = True,
     ) -> InspectionResult:
-        """Exécute le flux complet : découpage, santé et extraction des points clés."""
+        """Run the full flow: splitting, health check, and profile extraction."""
         logger.info(
             "Starting inspection pipeline for '%s' (job_id=%s, parts=%s, cleanup=%s)",
             input_path,

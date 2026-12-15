@@ -6,7 +6,7 @@ import re
 
 
 class SubtitleCategory(str, Enum):
-    """Catégorie technique d'une piste de sous-titres."""
+    """Technical category of a subtitle track."""
 
     TEXT = "text"
     BITMAP = "bitmap"
@@ -15,7 +15,7 @@ class SubtitleCategory(str, Enum):
 
 @dataclass(frozen=True)
 class HealthReport:
-    """Résultat de la vérification d'intégrité et de décodabilité d'une vidéo."""
+    """Integrity and decodability check result for a video."""
 
     is_healthy: bool
     has_video_stream: bool
@@ -26,7 +26,7 @@ class HealthReport:
 
 @dataclass(frozen=True)
 class ContainerInfo:
-    """Caractéristiques extraites du conteneur média."""
+    """Extracted metadata from the media container."""
 
     format_name: str
     duration_seconds: float
@@ -40,7 +40,7 @@ class ContainerInfo:
 
 @dataclass(frozen=True)
 class VideoStreamInfo:
-    """Caractéristiques extraites du flux vidéo principal."""
+    """Extracted metadata from the primary video stream."""
 
     index: int
     codec_name: str
@@ -65,7 +65,7 @@ class VideoStreamInfo:
 
     @property
     def is_portrait(self) -> bool:
-        """Indique si la vidéo s'affiche en portrait après prise en compte de la rotation."""
+        """Return whether the video displays in portrait orientation after rotation."""
         normalized_rotation = abs(self.rotation) % 360
         if normalized_rotation in (90, 270):
             return self.width > self.height
@@ -74,7 +74,7 @@ class VideoStreamInfo:
 
 @dataclass(frozen=True)
 class AudioStreamInfo:
-    """Caractéristiques extraites d'une piste audio."""
+    """Extracted metadata from an audio track."""
 
     index: int
     codec_name: str
@@ -90,7 +90,7 @@ class AudioStreamInfo:
 
 @dataclass(frozen=True)
 class SubtitleStreamInfo:
-    """Caractéristiques extraites d'une piste de sous-titres."""
+    """Extracted metadata from a subtitle track."""
 
     index: int
     codec_name: str
@@ -102,7 +102,7 @@ class SubtitleStreamInfo:
 
 @dataclass(frozen=True)
 class MediaProfile:
-    """Fiche technique complète extraite pour la décision de normalisation."""
+    """Complete technical profile extracted for normalization decision."""
 
     container: ContainerInfo
     video: VideoStreamInfo
@@ -111,7 +111,7 @@ class MediaProfile:
 
     @property
     def is_muted(self) -> bool:
-        """Retourne True si la vidéo ne contient aucune piste audio."""
+        """Return True if the video contains no audio tracks."""
         return len(self.audio_streams) == 0
 
 
@@ -120,14 +120,14 @@ _PART_TOKEN_RANGE_RE = re.compile(r"^(\d*):(\d*)$")
 
 @dataclass(frozen=True)
 class PartSelection:
-    """Sélection de parties (1-indexées) à conserver lors d'un découpage."""
+    """Selection of 1-indexed parts to keep when splitting."""
 
     raw_spec: str
     ranges: tuple[tuple[int, int | None], ...]
 
     @classmethod
     def parse(cls, spec: str) -> PartSelection:
-        """Parse une syntaxe du type '[1:2]', '1:2', '2:', ':3', '2' ou '1,3'."""
+        """Parse syntax such as '[1:2]', '1:2', '2:', ':3', '2', or '1,3'."""
         cleaned = spec.strip()
         if cleaned.startswith("[") and cleaned.endswith("]"):
             cleaned = cleaned[1:-1].strip()
@@ -165,7 +165,7 @@ class PartSelection:
         return cls(raw_spec=spec, ranges=tuple(parsed_ranges))
 
     def select_indices(self, total_parts: int) -> list[int]:
-        """Retourne les index 0-basés triés correspondant aux parties sélectionnées."""
+        """Return sorted 0-based indices matching the selected parts."""
         if total_parts <= 0:
             return []
 
