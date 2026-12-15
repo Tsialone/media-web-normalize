@@ -83,12 +83,12 @@ class FFmpegCommandBuilderUnitTests(unittest.TestCase):
             self.builder.compute_target_dimensions(self._profile(width=1920, height=1080, rotation=90)),
             (1080, 1920),
         )
-        # Pas d'upscale, arrondi pair
+        # No upscale, even rounding
         self.assertEqual(
             self.builder.compute_target_dimensions(self._profile(width=641, height=361)),
             (640, 360),
         )
-        # SAR 4:3 anamorphique
+        # Anamorphic 4:3 SAR
         self.assertEqual(
             self.builder.compute_target_dimensions(self._profile(width=720, height=576, sar="4:3")),
             (960, 576),
@@ -576,7 +576,7 @@ class NormalizationIntegrationTests(unittest.TestCase):
                 target = args[-1]
                 if target == str(out_mp4):
                     self._out_probe_calls += 1
-                    # 1er passage (health + profile après -c:v copy): VFR; 2e passage: CFR
+                    # 1st pass (health + profile after -c:v copy): VFR; 2nd pass: CFR
                     is_first_out = self._out_probe_calls <= 2
                     r_fps = "1000/1" if is_first_out else "24/1"
                     payload = {

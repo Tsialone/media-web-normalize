@@ -52,7 +52,7 @@ class BatchRunnerError(RuntimeError):
 
 @dataclass(frozen=True)
 class CommandOutput:
-    """Résultat minimal d'exécution d'un sous-processus."""
+    """Minimal result of a subprocess execution."""
 
     returncode: int
     stdout: str = ""
@@ -63,7 +63,7 @@ CommandExecutor = Callable[[Sequence[str]], CommandOutput]
 
 
 def default_work_dir() -> Path:
-    """Retourne le répertoire scratch temporaire (préfère /kaggle/temp hors /kaggle/working)."""
+    """Return the temporary scratch directory (prefers /kaggle/temp over /kaggle/working)."""
     kaggle_temp = Path("/kaggle/temp")
     if kaggle_temp.is_dir():
         return kaggle_temp / "transcodage_batch"
@@ -87,7 +87,7 @@ def default_batch_log_path(source_dir: str) -> Path:
 
 
 def parse_batch_log(text: str) -> tuple[dict[str, str], dict[str, str]]:
-    """Parse un fichier .log_<dossier> structuré en sections [success] et [error]."""
+    """Parse a structured .log_<dir> file with [success] and [error] sections."""
     success_entries: dict[str, str] = {}
     error_entries: dict[str, str] = {}
     section: str | None = None
@@ -173,7 +173,7 @@ class BatchConfig:
 
 
 def _upload_subdir_prefix(source_dir: str, upload_dir: str) -> str | None:
-    """Retourne le préfixe relatif si upload_dir est un sous-dossier de source_dir."""
+    """Return the relative prefix if upload_dir is a subfolder of source_dir."""
     norm_src = _normalize_remote_dir(source_dir)
     norm_dst = _normalize_remote_dir(upload_dir)
     if not norm_dst:
@@ -188,7 +188,7 @@ def _upload_subdir_prefix(source_dir: str, upload_dir: str) -> str | None:
 
 
 def clean_video_stem(name: str) -> str:
-    """Retire les extensions conteneur répétées et les tags indésirables (optimized...)."""
+    """Strip repeated container extensions and unwanted tags (optimized...)."""
     stem = name
     while True:
         suffix = PurePosixPath(stem).suffix.lower()
@@ -210,7 +210,7 @@ def clean_video_output_rel_path(rel_path: str) -> str:
 
 @dataclass(frozen=True)
 class DriveVideoEntry:
-    """Vidéo source découverte sur Google Drive."""
+    """Source video discovered on Google Drive."""
 
     rel_path: str
     size_bytes: int
@@ -227,13 +227,13 @@ class DriveVideoEntry:
 
     @property
     def legacy_output_rel_path(self) -> str:
-        """Ancien format de sortie (ex: film.mkv -> film.mkv.mp4) pour compatibilité."""
+        """Legacy output format (e.g., film.mkv -> film.mkv.mp4) for compatibility."""
         return f"{self.rel_path}.mp4"
 
 
 @dataclass
 class BatchSummary:
-    """Compteurs finaux d'exécution d'une session batch."""
+    """Final execution counters for a batch session."""
 
     total_found: int = 0
     skipped_existing: int = 0
@@ -251,7 +251,7 @@ def _default_executor(
     stream_stderr: bool = True,
     stderr_writer: Callable[[str], None] | None = None,
 ) -> CommandOutput:
-    """Exécute un sous-processus en streamant stderr en direct (sans bloquer stdout)."""
+    """Run a subprocess while streaming stderr live (without blocking stdout)."""
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     proc = subprocess.Popen(
         list(cmd),
@@ -316,7 +316,7 @@ def _read_kaggle_secret(secret_name: str) -> str | None:
 
 
 def _unflatten_ini_text(text: str) -> str:
-    """Restaure les retours à la ligne d'un rclone.conf aplati sur 1 ligne (ex: Kaggle Secrets)."""
+    """Restore newlines in a single-line flattened rclone.conf (e.g., Kaggle Secrets)."""
     out: list[str] = []
     brace_depth = 0
     in_quotes = False
@@ -382,7 +382,7 @@ def _unflatten_ini_text(text: str) -> str:
 
 
 def normalize_rclone_conf_text(raw_conf: str) -> str:
-    """Accepte rclone.conf brut, Base64, échappé (\\n) ou aplati sur une seule ligne."""
+    """Accept raw, Base64, escaped (\\n), or single-line flattened rclone.conf."""
     text = raw_conf.strip()
     if "[" not in text:
         try:
@@ -407,7 +407,7 @@ def resolve_rclone_config(
     *,
     secret_reader: Callable[[str], str | None] = _read_kaggle_secret,
 ) -> Path:
-    """Résout ou matérialise rclone.conf (chemin explicite, env, Kaggle Secret, ou ~/.config)."""
+    """Resolve or materialize rclone.conf (explicit path, env, Kaggle Secret, or ~/.config)."""
     if explicit_path is not None:
         if not explicit_path.is_file():
             raise BatchRunnerError(f"rclone.conf introuvable : {explicit_path}")
@@ -447,7 +447,7 @@ def _is_video_filename(rel_path: str) -> bool:
 
 
 def _safe_local_path(base_dir: Path, rel_path: str) -> Path:
-    """Convertit un chemin relatif Drive en chemin local sûr sous base_dir."""
+    """Convert a relative Drive path into a safe local path under base_dir."""
     normalized = rel_path.replace("\\", "/").lstrip("/")
     candidate = (base_dir / normalized).resolve()
     resolved_base = base_dir.resolve()
@@ -457,7 +457,7 @@ def _safe_local_path(base_dir: Path, rel_path: str) -> Path:
 
 
 def _cleanup_file_and_empty_parents(file_path: Path, stop_root: Path) -> None:
-    """Supprime un fichier local et ses sous-dossiers devenus vides jusqu'à stop_root."""
+    """Delete a local file and any empty parent subdirectories up to stop_root."""
     file_path.unlink(missing_ok=True)
     resolved_root = stop_root.resolve()
     parent = file_path.parent
@@ -544,7 +544,7 @@ class KaggleDriveBatchRunner:
         return result
 
     def connect(self) -> None:
-        """Initialise les dossiers scratch, résout rclone.conf et vérifie les dossiers Drive."""
+        """Initialize scratch directories, resolve rclone.conf, and verify Drive folders."""
         self._in_dir.mkdir(parents=True, exist_ok=True)
         self._out_dir.mkdir(parents=True, exist_ok=True)
         self._rclone_conf_path = resolve_rclone_config(
@@ -575,7 +575,7 @@ class KaggleDriveBatchRunner:
         return [item for item in parsed if isinstance(item, dict)]
 
     def _load_existing_logs(self) -> set[str]:
-        """Charge le log structuré (.log_<source_dir>) et _batch_status.jsonl si présents."""
+        """Load structured log (.log_<source_dir>) and _batch_status.jsonl if present."""
         self._success_log = {}
         self._error_log = {}
 
@@ -633,7 +633,7 @@ class KaggleDriveBatchRunner:
         return set(self._error_log.keys())
 
     def _write_structured_batch_log(self) -> None:
-        """Écrit .log_<nom_dossier_download> avec les sections [success] et [error]."""
+        """Write .log_<source_folder_name> with [success] and [error] sections."""
         lines = [
             f"# source_dir={self._config.source_dir} | upload_dir={self._config.upload_dir}",
             "[success]",
@@ -752,7 +752,7 @@ class KaggleDriveBatchRunner:
         _cleanup_file_and_empty_parents(local_out, self._out_dir)
 
     def run(self) -> BatchSummary:
-        """Exécute la boucle complète 1 fichier à la fois dans la limite du budget horaire."""
+        """Run the full 1-file-at-a-time loop within the session time budget."""
         started_at = self._clock()
         self.connect()
         summary = BatchSummary()
@@ -900,63 +900,63 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kaggle_batch.py",
         description=(
-            "Normalise en batch des vidéos Google Drive via rclone + main.py normalize "
-            "(sans supprimer les originaux, upload vers un nouveau dossier)."
+            "Batch-normalize Google Drive videos via rclone + main.py normalize "
+            "(without deleting originals, uploading to a new folder)."
         ),
     )
-    parser.add_argument("--remote", required=True, help="Nom du remote rclone (ex: gdrive)")
-    parser.add_argument("--source-dir", required=True, help="Dossier source sur Drive")
-    parser.add_argument("--upload-dir", required=True, help="Nouveau dossier destination sur Drive")
+    parser.add_argument("--remote", required=True, help="rclone remote name (e.g. gdrive)")
+    parser.add_argument("--source-dir", required=True, help="Source folder on Drive")
+    parser.add_argument("--upload-dir", required=True, help="New destination folder on Drive")
     parser.add_argument(
         "--rclone-conf",
         type=Path,
         default=None,
-        help="Chemin vers rclone.conf (sinon RCLONE_CONF_PATH / RCLONE_CONF / Kaggle Secret)",
+        help="Path to rclone.conf (otherwise RCLONE_CONF_PATH / RCLONE_CONF / Kaggle Secret)",
     )
     parser.add_argument(
         "--work-dir",
         type=Path,
         default=None,
-        help="Dossier temporaire local (défaut: /kaggle/temp/transcodage_batch ou TMPDIR)",
+        help="Local temporary directory (default: /kaggle/temp/transcodage_batch or TMPDIR)",
     )
     parser.add_argument(
         "--log-file",
         type=Path,
         default=None,
-        help="Fichier log [success]/[error] (défaut: scripts/.log_<nom_dossier_source>)",
+        help="Log file [success]/[error] (default: scripts/.log_<source_folder_name>)",
     )
     parser.add_argument("--device", choices=("cpu", "gpu", "auto"), default="auto")
-    parser.add_argument("--lang", default="fra", help="Langue audio cible (défaut: fra)")
-    parser.add_argument("--no-lang", action="store_true", help="Ne pas forcer --lang")
-    parser.add_argument("--threads", type=int, default=4, help="Threads FFmpeg (défaut: 4)")
-    parser.add_argument("--preset", default="veryfast", help="Preset libx264 (défaut: veryfast)")
-    parser.add_argument("--crf", type=int, default=23, help="Qualité CRF (défaut: 23)")
-    parser.add_argument("--timeout", type=int, default=14400, help="Timeout CLI par vidéo en s (défaut: 14400)")
+    parser.add_argument("--lang", default="fra", help="Target audio language (default: fra)")
+    parser.add_argument("--no-lang", action="store_true", help="Do not force --lang")
+    parser.add_argument("--threads", type=int, default=4, help="FFmpeg threads (default: 4)")
+    parser.add_argument("--preset", default="veryfast", help="libx264 preset (default: veryfast)")
+    parser.add_argument("--crf", type=int, default=23, help="CRF quality (default: 23)")
+    parser.add_argument("--timeout", type=int, default=14400, help="CLI timeout per video in s (default: 14400)")
     parser.add_argument(
         "--max-duration",
         type=int,
         default=18000,
-        help="Durée vidéo max acceptée en s (défaut: 18000 = 5h)",
+        help="Max accepted video duration in s (default: 18000 = 5h)",
     )
-    parser.add_argument("--max-size-gb", type=float, default=8.0, help="Taille max source en Gio")
-    parser.add_argument("--max-hours", type=float, default=11.0, help="Arrêt préventif session (h)")
-    parser.add_argument("--drive-chunk-size", default="64M", help="Chunk Drive rclone (défaut: 64M)")
-    parser.add_argument("--tpslimit", type=float, default=4.0, help="Limite requêtes/s API Drive")
-    parser.add_argument("--dry-run", action="store_true", help="Lister sans télécharger ni transcoder")
+    parser.add_argument("--max-size-gb", type=float, default=8.0, help="Max source size in GiB")
+    parser.add_argument("--max-hours", type=float, default=11.0, help="Preventive session cutoff (h)")
+    parser.add_argument("--drive-chunk-size", default="64M", help="rclone Drive chunk size (default: 64M)")
+    parser.add_argument("--tpslimit", type=float, default=4.0, help="Drive API requests/s limit")
+    parser.add_argument("--dry-run", action="store_true", help="List without downloading or transcoding")
     parser.add_argument(
         "--retry-failed",
         action="store_true",
-        help="Retenter aussi les vidéos déjà marquées en échec dans le log / état",
+        help="Also retry videos already marked as failed in log / state",
     )
     parser.add_argument(
         "--only-errors",
         action="store_true",
-        help="Filtrer et traiter uniquement les vidéos listées sous [error] dans le log",
+        help="Filter and process only videos listed under [error] in the log",
     )
     parser.add_argument(
         "--ignore-success-log",
         action="store_true",
-        help="Ne pas sauter via [success] du log (vérifier uniquement les fichiers présents sur Drive)",
+        help="Do not skip via [success] log entries (check only files present on Drive)",
     )
     return parser
 
@@ -990,12 +990,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         summary = runner.run()
     except (BatchRunnerError, ValueError) as exc:
-        print(f"Erreur fatale batch : {exc}", file=sys.stderr)
+        print(f"Fatal batch error: {exc}", file=sys.stderr)
         return 1
 
     print(
-        f"[Résumé] traitées={summary.succeeded} | échecs={summary.failed} "
-        f"| déjà_faites={summary.skipped_existing} | arrêt_temps={summary.stopped_for_time_budget}"
+        f"[Summary] succeeded={summary.succeeded} | failed={summary.failed} "
+        f"| skipped_existing={summary.skipped_existing} | stopped_for_time={summary.stopped_for_time_budget}"
     )
     return 0 if summary.failed == 0 else 2
 

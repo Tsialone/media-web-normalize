@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
 from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
-import tempfile
 
 _SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(_SRC_DIR) not in sys.path:
@@ -15,7 +13,6 @@ if str(_SRC_DIR) not in sys.path:
 from transcodage import (  # noqa: E402
     CommandRunner,
     CompatibilityMatrixReport,
-    DatabaseManager,
     HealthReport,
     InspectionPipeline,
     InspectionResult,
@@ -30,27 +27,24 @@ from transcodage import (  # noqa: E402
     SubprocessMediaRunner,
     TranscodeError,
     Workspace,
-    create_app,
 )
 
 _LOG_LEVEL_CHOICES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
 class TranscodeCLI:
-    """Interface ligne de commande modulaire pour piloter les actions vidéo."""
+    """Modular command-line interface to drive video actions."""
 
     def __init__(
         self,
         runner: CommandRunner | None = None,
         configure_logging: bool = True,
-        server_runner: Callable[[PipelineConfig, str, int, bool], None] | None = None,
     ) -> None:
         self._custom_runner = runner
         self._configure_logging = configure_logging
-        self._server_runner = server_runner
 
     def run(self, argv: list[str] | None = None) -> int:
-        """Point d'entrée principal de la CLI."""
+        """Main CLI entry point."""
         parser = self._build_parser()
         args = parser.parse_args(argv)
 
@@ -60,8 +54,6 @@ class TranscodeCLI:
             "inspect": self._handle_inspect,
             "check-web": self._handle_check_web,
             "normalize": self._handle_normalize,
-            "migrate": self._handle_migrate,
-            "serve": self._handle_serve,
         }
         return handlers[args.command](args)
 
@@ -72,12 +64,12 @@ class TranscodeCLI:
             "--log-level",
             choices=_LOG_LEVEL_CHOICES,
             default=PipelineConfig().log_level,
-            help="Niveau de verbosité des logs (défaut: INFO)",
+            help="Logging verbosity level (default: INFO)",
         )
         parent.add_argument(
             "--no-log-file",
             action="store_true",
-            help="Désactiver l'écriture des logs dans storage/logs/transcodage.log",
+            help="Disable writing logs to storage/logs/transcodage.log",
         )
         return parent
 
@@ -89,224 +81,181 @@ class TranscodeCLI:
     ) -> None:
         subparser.add_argument(
             "video",
-            help="Nom du fichier dans storage/inputs/ ou chemin complet",
+            help="Filename in storage/inputs/ or full path",
         )
         subparser.add_argument(
             "--minutes",
             type=int,
             default=PipelineConfig().segment_minutes,
-            help="Durée maximale d'un segment en minutes (défaut: 5)",
+            help="Maximum segment duration in minutes (default: 5)",
         )
         subparser.add_argument(
             "--parts",
             default=None,
-            help="Parties à conserver (1-indexé), ex: '[1:2]', '1:2', '2:', ':2', '2', '1,3'",
+            help="Parts to keep (1-indexed), e.g. '[1:2]', '1:2', '2:', ':2', '2', '1,3'",
         )
         subparser.add_argument(
             "--job-id",
             default=None,
-            help="Nom personnalisé du dossier dans storage/segments/ (défaut: nom du fichier)",
+            help="Custom folder name inside storage/segments/ (default: filename)",
         )
         subparser.add_argument(
             "--max-duration",
             type=int,
             default=None,
-            help="Durée vidéo maximale acceptée en secondes (défaut: 7200)",
+            help="Maximum accepted video duration in seconds (default: 7200)",
         )
         if include_cleanup:
             subparser.add_argument(
                 "--cleanup",
                 action="store_true",
-                help="Supprimer les segments temporaires après exécution",
+                help="Delete temporary segments after execution",
             )
 
     def _build_parser(self) -> argparse.ArgumentParser:
         logging_parent = self._build_logging_parent()
         parser = argparse.ArgumentParser(
             prog="main.py",
-            description="Outil CLI de normalisation et d'analyse vidéo.",
+            description="CLI tool for video analysis and web normalization.",
         )
         subparsers = parser.add_subparsers(dest="command", required=True)
 
         split_parser = subparsers.add_parser(
             "split",
             parents=[logging_parent],
-            help="Découper une vidéo en segments de X minutes",
+            help="Split a video into X-minute segments",
         )
         self._add_segment_options(split_parser)
         split_parser.add_argument(
             "--check",
             action="store_true",
-            help="Vérifier aussi la santé de chaque segment conservé",
+            help="Also check the health of each kept segment",
         )
 
         check_parser = subparsers.add_parser(
             "check",
             parents=[logging_parent],
-            help="Vérifier la santé d'une vidéo ou d'un segment",
+            help="Check the health of a video or segment",
         )
         check_parser.add_argument(
             "video",
-            help="Nom dans storage/inputs/ ou storage/segments/, ou chemin complet",
+            help="Filename in storage/inputs/ or storage/segments/, or full path",
         )
         check_parser.add_argument(
             "--timeout",
             type=int,
             default=PipelineConfig().health_timeout_seconds,
-            help="Timeout de vérification ffmpeg en secondes (défaut: 120)",
+            help="FFmpeg verification timeout in seconds (default: 120)",
         )
         check_parser.add_argument(
             "--full",
             action="store_true",
-            help="Forcer un décodage intégral 100%% (par défaut: sondage rapide début/milieu/fin si > 30s)",
+            help="Force 100%% full decode (default: fast start/middle/end sampling if > 30s)",
         )
 
         inspect_parser = subparsers.add_parser(
             "inspect",
             parents=[logging_parent],
-            help="Exécuter le pipeline complet (split + santé + extraction des points clés)",
+            help="Run the full pipeline (split + health + key feature extraction)",
         )
         self._add_segment_options(inspect_parser)
         inspect_parser.add_argument(
             "--json",
             action="store_true",
             dest="as_json",
-            help="Afficher le résultat complet au format JSON",
+            help="Print full result as JSON",
         )
 
         check_web_parser = subparsers.add_parser(
             "check-web",
             parents=[logging_parent],
-            help="Évaluer la matrice de compatibilité Web (cases PASS/WARN/FAIL + score)",
+            help="Evaluate the Web compatibility matrix (PASS/WARN/FAIL checks + score)",
         )
         self._add_segment_options(check_web_parser)
         check_web_parser.add_argument(
             "--lang",
             default=None,
-            help="Langue audio cible à privilégier (ex: fra, eng)",
+            help="Target audio language to prefer (e.g. fra, eng)",
         )
         check_web_parser.add_argument(
             "--json",
             action="store_true",
             dest="as_json",
-            help="Afficher la matrice de compatibilité au format JSON",
+            help="Print compatibility matrix as JSON",
         )
 
         normalize_parser = subparsers.add_parser(
             "normalize",
             parents=[logging_parent],
-            help="Normaliser une vidéo vers un MP4 ultra-optimisé pour le web",
+            help="Normalize a video into a web-optimized MP4",
         )
         self._add_segment_options(normalize_parser, include_cleanup=False)
         normalize_parser.add_argument(
             "-o",
             "--output",
             default=None,
-            help="Chemin du MP4 final (défaut: storage/outputs/<nom_du_fichier>.mp4)",
+            help="Final MP4 path (default: storage/outputs/<filename>.mp4)",
         )
         normalize_parser.add_argument(
             "--lang",
             default=None,
-            help="Langue audio à conserver en mono-piste (ex: fra, eng)",
+            help="Audio language to keep as single track (e.g. fra, eng)",
         )
         normalize_parser.add_argument(
             "--device",
             choices=("cpu", "gpu", "auto"),
             default=PipelineConfig().processing_device,
-            help="Périphérique d'encodage vidéo : cpu (libx264), gpu (NVENC/QSV/AMF), auto (défaut: cpu)",
+            help="Video encoding device: cpu (libx264), gpu (NVENC/QSV/AMF), auto (default: cpu)",
         )
         normalize_parser.add_argument(
             "--gpu-encoder",
             choices=("auto", "h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"),
             default=PipelineConfig().gpu_encoder,
-            help="Encodeur matériel GPU forcé si --device gpu/auto (défaut: auto)",
+            help="Forced GPU hardware encoder when --device gpu/auto (default: auto)",
         )
         normalize_parser.add_argument(
             "--split",
             action="store_true",
-            help="Forcer le découpage en segments même sans --parts (par défaut: flux direct 1x disque)",
+            help="Force splitting into segments even without --parts (default: direct stream 1x disk)",
         )
         normalize_parser.add_argument(
             "--preset",
             default=PipelineConfig().ffmpeg_preset,
-            help="Preset libx264 (défaut: veryfast)",
+            help="libx264 preset (default: veryfast)",
         )
         normalize_parser.add_argument(
             "--crf",
             type=int,
             default=PipelineConfig().video_crf,
-            help="Qualité CRF libx264 0..51 (défaut: 23)",
+            help="libx264 CRF quality 0..51 (default: 23)",
         )
         normalize_parser.add_argument(
             "--threads",
             type=int,
             default=PipelineConfig().ffmpeg_threads,
-            help="Nombre max de threads FFmpeg (défaut: 2)",
+            help="Max FFmpeg threads (default: 2)",
         )
         normalize_parser.add_argument(
             "--keep-segments",
             action="store_true",
-            help="Conserver les segments temporaires dans storage/segments/ après traitement",
+            help="Keep temporary segments in storage/segments/ after processing",
         )
         normalize_parser.add_argument(
             "--full-health-check",
             action="store_true",
-            help="Forcer un contrôle santé intégral 100%% avant/après (par défaut: sondage rapide si > 30s)",
+            help="Force 100%% full health check before/after (default: fast sampling if > 30s)",
         )
         normalize_parser.add_argument(
             "--timeout",
             type=int,
             default=PipelineConfig().transcode_timeout_seconds,
-            help="Timeout max de traitement FFmpeg en secondes (défaut: 7200)",
+            help="Max FFmpeg processing timeout in seconds (default: 7200)",
         )
         normalize_parser.add_argument(
             "--json",
             action="store_true",
             dest="as_json",
-            help="Afficher le résultat de normalisation au format JSON",
-        )
-
-        migrate_parser = subparsers.add_parser(
-            "migrate",
-            parents=[logging_parent],
-            help="Appliquer les migrations Alembic sur la base SQLite/SQLAlchemy",
-        )
-        migrate_parser.add_argument(
-            "--target",
-            default="head",
-            help="Révision Alembic cible (défaut: head)",
-        )
-        migrate_parser.add_argument(
-            "--database-url",
-            default=None,
-            help="URL SQLAlchemy (défaut: TRANSCODAGE_DATABASE_URL ou storage/transcodage.db)",
-        )
-
-        serve_parser = subparsers.add_parser(
-            "serve",
-            parents=[logging_parent],
-            help="Démarrer l'API REST FastAPI et le worker séquentiel (1 job à la fois)",
-        )
-        serve_parser.add_argument(
-            "--host",
-            default="0.0.0.0",
-            help="Adresse d'écoute HTTP (défaut: 0.0.0.0)",
-        )
-        serve_parser.add_argument(
-            "--port",
-            type=int,
-            default=8000,
-            help="Port d'écoute HTTP (défaut: 8000)",
-        )
-        serve_parser.add_argument(
-            "--database-url",
-            default=None,
-            help="URL SQLAlchemy (défaut: TRANSCODAGE_DATABASE_URL ou storage/transcodage.db)",
-        )
-        serve_parser.add_argument(
-            "--reload",
-            action="store_true",
-            help="Activer le rechargement automatique en développement",
+            help="Print normalization result as JSON",
         )
 
         return parser
@@ -356,53 +305,53 @@ class TranscodeCLI:
 
     @staticmethod
     def _print_health_report(label: str, report: HealthReport) -> None:
-        status = "SAINE" if report.is_healthy else "NON SAINE"
-        video_flag = "oui" if report.has_video_stream else "non"
+        status = "HEALTHY" if report.is_healthy else "UNHEALTHY"
+        video_flag = "yes" if report.has_video_stream else "no"
         print(
-            f"  [Santé - {label}] {status} | flux vidéo={video_flag} "
-            f"| erreurs décodage={report.decode_errors_count}"
+            f"  [Health - {label}] {status} | video stream={video_flag} "
+            f"| decode errors={report.decode_errors_count}"
         )
         for warning in report.warnings:
-            print(f"    ! Avertissement : {warning}")
+            print(f"    ! Warning: {warning}")
         for error in report.errors:
-            print(f"    x Erreur : {error}")
+            print(f"    x Error: {error}")
 
     @staticmethod
     def _print_media_profile(profile: MediaProfile) -> None:
         c = profile.container
         v = profile.video
-        faststart = "oui" if c.has_faststart is True else ("non" if c.has_faststart is False else "n/a")
+        faststart = "yes" if c.has_faststart is True else ("no" if c.has_faststart is False else "n/a")
         print(
-            f"  [Conteneur] {c.format_name} | durée={c.duration_seconds:.2f}s "
-            f"| taille={c.size_bytes} o | faststart={faststart} "
-            f"| métadonnées_sensibles={'oui' if c.has_sensitive_metadata else 'non'}"
+            f"  [Container] {c.format_name} | duration={c.duration_seconds:.2f}s "
+            f"| size={c.size_bytes} B | faststart={faststart} "
+            f"| sensitive_metadata={'yes' if c.has_sensitive_metadata else 'no'}"
         )
         print(
-            f"  [Vidéo] {v.codec_name} {v.width}x{v.height} @ {v.fps:.2f}fps "
+            f"  [Video] {v.codec_name} {v.width}x{v.height} @ {v.fps:.2f}fps "
             f"({'VFR' if v.is_vfr else 'CFR'}) | {v.pix_fmt or '?'} ({v.bit_depth}-bit) "
-            f"| rotation={v.rotation}° ({'portrait' if v.is_portrait else 'paysage'}) "
-            f"| HDR={'oui' if v.is_hdr else 'non'} | alpha={'oui' if v.has_alpha else 'non'}"
+            f"| rotation={v.rotation}° ({'portrait' if v.is_portrait else 'landscape'}) "
+            f"| HDR={'yes' if v.is_hdr else 'no'} | alpha={'yes' if v.has_alpha else 'no'}"
         )
         if profile.is_muted:
-            print("  [Audio] aucune piste (vidéo muette)")
+            print("  [Audio] no track (muted video)")
         else:
             for audio in profile.audio_streams:
                 lang = audio.language or "und"
                 print(
                     f"  [Audio #{audio.index}] {audio.codec_name} | {audio.sample_rate or '?'}Hz "
-                    f"| canaux={audio.channels or '?'} | lang={lang} | default={audio.is_default}"
+                    f"| channels={audio.channels or '?'} | lang={lang} | default={audio.is_default}"
                 )
         for sub in profile.subtitle_streams:
             lang = sub.language or "und"
             print(
-                f"  [Sous-titre #{sub.index}] {sub.codec_name} ({sub.category.value}) "
+                f"  [Subtitle #{sub.index}] {sub.codec_name} ({sub.category.value}) "
                 f"| lang={lang} | default={sub.is_default}"
             )
 
     @staticmethod
     def _print_compatibility_matrix(report: CompatibilityMatrixReport) -> None:
         print(
-            f"  [Compatibilité Web] niveau={report.compatibility_level.value.upper()} "
+            f"  [Web Compatibility] level={report.compatibility_level.value.upper()} "
             f"| score={report.score_percent:.1f}% "
             f"({report.passed_count}/{report.total_count} PASS, "
             f"{report.warn_count} WARN, {report.failed_count} FAIL)"
@@ -410,8 +359,8 @@ class TranscodeCLI:
         for check in report.checks:
             badge = check.status.value.upper()
             line = (
-                f"    [{badge:<4}] ({check.category}) {check.label} : "
-                f"observé={check.actual_value} | attendu={check.expected_value}"
+                f"    [{badge:<4}] ({check.category}) {check.label}: "
+                f"actual={check.actual_value} | expected={check.expected_value}"
             )
             if check.reason:
                 line += f" -> {check.reason}"
@@ -419,12 +368,12 @@ class TranscodeCLI:
 
     @staticmethod
     def _print_normalization_plan(plan: NormalizationPlan) -> None:
-        v_transforms = [t.value for t in plan.video_transforms] or ["aucune"]
-        a_transforms = [t.value for t in plan.audio_transforms] or ["aucune"]
+        v_transforms = [t.value for t in plan.video_transforms] or ["none"]
+        a_transforms = [t.value for t in plan.audio_transforms] or ["none"]
         print(
-            f"  [Décision] action={plan.action.value.upper()} "
-            f"| vidéo={','.join(v_transforms)} | audio={','.join(a_transforms)} "
-            f"| faststart={'oui' if plan.apply_faststart else 'non'}"
+            f"  [Decision] action={plan.action.value.upper()} "
+            f"| video={','.join(v_transforms)} | audio={','.join(a_transforms)} "
+            f"| faststart={'yes' if plan.apply_faststart else 'no'}"
         )
         for reason in plan.reasons:
             print(f"    -> {reason}")
@@ -475,7 +424,7 @@ class TranscodeCLI:
         try:
             config, part_selection = self._parse_segment_config(args)
         except ValueError as exc:
-            print(f"Erreur de paramètre : {exc}", file=sys.stderr)
+            print(f"Parameter error: {exc}", file=sys.stderr)
             return 1
 
         self._setup_logging(config)
@@ -487,36 +436,36 @@ class TranscodeCLI:
         try:
             segments = source.split(workspace, parts=part_selection)
         except TranscodeError as exc:
-            print(f"Erreur : {exc}", file=sys.stderr)
+            print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-        print(f"Vidéo analysée : {source.path}")
-        print(f"Parties conservées : {len(segments)}")
+        print(f"Analyzed video: {source.path}")
+        print(f"Kept parts: {len(segments)}")
 
         all_healthy = True
         for segment in segments:
-            tag = "temporaire" if segment.is_temporary else "source directe (non découpée)"
+            tag = "temporary" if segment.is_temporary else "direct source (unsplit)"
             print(
-                f"  - Partie {segment.index + 1} (index {segment.index}) : "
+                f"  - Part {segment.index + 1} (index {segment.index}): "
                 f"{segment.path} ({segment.duration_seconds:.2f}s) [{tag}]"
             )
             if args.check:
                 report = segment.check_health()
-                self._print_health_report(f"Partie {segment.index + 1}", report)
+                self._print_health_report(f"Part {segment.index + 1}", report)
                 if not report.is_healthy:
                     all_healthy = False
 
         if args.cleanup:
             workspace.cleanup()
-            print(f"Segments temporaires nettoyés ({workspace.job_dir}).")
+            print(f"Temporary segments cleaned up ({workspace.job_dir}).")
         elif any(seg.is_temporary for seg in segments):
-            print(f"Dossier des segments : {workspace.job_dir}")
+            print(f"Segments directory: {workspace.job_dir}")
 
         return 0 if all_healthy else 1
 
     def _handle_check(self, args: argparse.Namespace) -> int:
         if args.timeout <= 0:
-            print("Erreur de paramètre : timeout must be strictly positive", file=sys.stderr)
+            print("Parameter error: timeout must be strictly positive", file=sys.stderr)
             return 1
 
         config = PipelineConfig(
@@ -531,7 +480,7 @@ class TranscodeCLI:
         video = SourceVideo(path=input_path, config=config, runner=runner)
 
         report = video.check_health()
-        print(f"Vérification : {video.path}")
+        print(f"Health check: {video.path}")
         self._print_health_report(video.path.name, report)
         return 0 if report.is_healthy else 1
 
@@ -544,7 +493,7 @@ class TranscodeCLI:
         try:
             config, part_selection = self._parse_segment_config(args)
         except ValueError as exc:
-            print(f"Erreur de paramètre : {exc}", file=sys.stderr)
+            print(f"Parameter error: {exc}", file=sys.stderr)
             return 1
 
         self._setup_logging(config)
@@ -560,7 +509,7 @@ class TranscodeCLI:
                 cleanup=args.cleanup,
             )
         except TranscodeError as exc:
-            print(f"Erreur : {exc}", file=sys.stderr)
+            print(f"Error: {exc}", file=sys.stderr)
             return 1
 
         compat_reports: list[CompatibilityMatrixReport | None] | None = None
@@ -592,16 +541,16 @@ class TranscodeCLI:
                 )
             )
         else:
-            title = "Évaluation compatibilité Web" if evaluate_web else "Inspection complète"
-            print(f"{title} : {result.source_path}")
-            print(f"Segments analysés : {len(result.segments)}")
+            title = "Web compatibility evaluation" if evaluate_web else "Full inspection"
+            print(f"{title}: {result.source_path}")
+            print(f"Analyzed segments: {len(result.segments)}")
             for idx, item in enumerate(result.segments):
                 seg = item.segment
                 print(
-                    f"\n--- Partie {seg.index + 1} (index {seg.index}) : "
+                    f"\n--- Part {seg.index + 1} (index {seg.index}): "
                     f"{seg.path} ({seg.duration_seconds:.2f}s) ---"
                 )
-                self._print_health_report(f"Partie {seg.index + 1}", item.health)
+                self._print_health_report(f"Part {seg.index + 1}", item.health)
                 if item.profile is not None:
                     self._print_media_profile(item.profile)
                 if compat_reports is not None and compat_reports[idx] is not None:
@@ -645,7 +594,7 @@ class TranscodeCLI:
         try:
             config, part_selection = self._parse_segment_config(args)
         except ValueError as exc:
-            print(f"Erreur de paramètre : {exc}", file=sys.stderr)
+            print(f"Parameter error: {exc}", file=sys.stderr)
             return 1
 
         self._setup_logging(config)
@@ -664,81 +613,26 @@ class TranscodeCLI:
                 split=args.split,
             )
         except TranscodeError as exc:
-            print(f"Erreur : {exc}", file=sys.stderr)
+            print(f"Error: {exc}", file=sys.stderr)
             return 1
 
         if args.as_json:
             print(self._serialize_normalization(result))
         else:
-            print(f"Normalisation terminée : {result.output_path}")
-            print(f"  Source : {result.source_path}")
-            print(f"  Décision appliquée : {result.action.value.upper()}")
+            print(f"Normalization complete: {result.output_path}")
+            print(f"  Source: {result.source_path}")
+            print(f"  Applied decision: {result.action.value.upper()}")
             print(
-                f"  Taille : {result.input_size_bytes} -> {result.output_size_bytes} octets "
-                f"(gain {result.compression_ratio_percent:.1f}%)"
+                f"  Size: {result.input_size_bytes} -> {result.output_size_bytes} bytes "
+                f"(saving {result.compression_ratio_percent:.1f}%)"
             )
-            print(f"  Durée traitement : {result.elapsed_seconds:.2f}s")
-            self._print_health_report("Sortie", result.output_health)
+            print(f"  Processing time: {result.elapsed_seconds:.2f}s")
+            self._print_health_report("Output", result.output_health)
             print(
-                f"  [Compatibilité finale] {result.output_compatibility.compatibility_level.value.upper()} "
+                f"  [Final compatibility] {result.output_compatibility.compatibility_level.value.upper()} "
                 f"| score={result.output_compatibility.score_percent:.1f}%"
             )
 
-        return 0
-
-    def _handle_migrate(self, args: argparse.Namespace) -> int:
-        config = PipelineConfig.from_env(
-            database_url=args.database_url,
-            log_level=args.log_level,
-            log_to_file=not args.no_log_file,
-        )
-        self._setup_logging(config)
-        db = DatabaseManager(config.database_url)
-        try:
-            db.run_migrations(target_revision=args.target)
-        finally:
-            db.dispose()
-        print(f"Migrations Alembic appliquées ({args.target}) -> {config.database_url}")
-        return 0
-
-    def _handle_serve(self, args: argparse.Namespace) -> int:
-        if not 1 <= args.port <= 65535:
-            print("Erreur de paramètre : port must be between 1 and 65535", file=sys.stderr)
-            return 1
-        config = PipelineConfig.from_env(
-            database_url=args.database_url,
-            log_level=args.log_level,
-            log_to_file=not args.no_log_file,
-        )
-        self._setup_logging(config)
-
-        if self._server_runner is not None:
-            self._server_runner(config, args.host, args.port, bool(args.reload))
-            return 0
-
-        upload_tmp_dir = Path(config.default_api_inputs_dir).parent / "tmp_uploads"
-        upload_tmp_dir.mkdir(parents=True, exist_ok=True)
-        tempfile.tempdir = str(upload_tmp_dir)
-
-        import uvicorn
-
-        if args.reload:
-            uvicorn.run(
-                "transcodage.api.app:create_app",
-                factory=True,
-                host=args.host,
-                port=args.port,
-                reload=True,
-                log_level=config.log_level.lower(),
-            )
-        else:
-            app = create_app(config=config, runner=self._create_runner(config))
-            uvicorn.run(
-                app,
-                host=args.host,
-                port=args.port,
-                log_level=config.log_level.lower(),
-            )
         return 0
 
 

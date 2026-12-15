@@ -1,57 +1,54 @@
-# Contexte du Projet — Normalisation Vidéo Web Optimisée
+# Project Context — Web-Optimized Video Normalization
 
-## 1. Objectif principal
-Construire un système capable de **normaliser n'importe quelle vidéo en entrée** (formats, codecs, résolutions, fréquences d'images et espaces colorimétriques variés) vers un **MP4 ultra-optimisé pour le web**, tout en fonctionnant de manière fiable sur des **ressources matérielles limitées**.
-
----
-
-## 2. Environnement cible & Contraintes de ressources
-- **Infrastructure cible** : Petit VPS ou conteneur avec ressources réduites (typiquement **1–2 vCPU**, **1–2 Go de RAM**, **sans GPU** / sans accélération matérielle).
-- **Impératifs de sobriété** :
-  - **Concurrence strictement bornée** : traitement **1 job à la fois** par worker afin d'éviter la saturation CPU et les erreurs Out-Of-Memory (OOM).
-  - **Limitation des threads FFmpeg** : contrôle explicite du parallélisme interne (`-threads`) et des priorités système si nécessaire pour préserver la réactivité de l'API/hôte.
-  - **Maîtrise du disque temporaire** : nettoyage systématique des fichiers temporaires en fin de traitement (succès, erreur ou timeout).
-  - **1-pass privilégié** : éviter l'encodage 2-pass ou les codecs trop coûteux en CPU/RAM (AV1/HEVC) au profit d'un profil H.264 efficace.
+## 1. Main Objective
+Build a system capable of **normalizing any input video** (various formats, codecs, resolutions, frame rates, and color spaces) into a **universal web-optimized MP4**, while operating reliably under **limited hardware resources**.
 
 ---
 
-## 3. Spécification du profil de sortie (MP4 Web Universel)
-L'objectif est un fichier léger, immédiatement lisible sur tous les navigateurs (Chrome, Firefox, Safari, iOS/Android) sans ré-encodage côté client.
+## 2. Target Environment & Resource Constraints
+- **Target infrastructure**: Small VPS or container with limited resources (typically **1–2 vCPU**, **1–2 GB RAM**, **no GPU** / no hardware acceleration).
+- **Resource efficiency imperatives**:
+  - **Strictly bounded concurrency**: process **1 job at a time** to prevent CPU saturation and Out-Of-Memory (OOM) errors.
+  - **FFmpeg thread limiting**: explicit control of internal parallelism (`-threads`) and system priorities if needed to preserve host responsiveness.
+  - **Temporary disk control**: systematic cleanup of temporary files at the end of processing (on success, error, or timeout).
+  - **1-pass preferred**: avoid 2-pass encoding or CPU/RAM-heavy codecs (AV1/HEVC) in favor of an efficient H.264 profile.
 
-| Paramètre | Cible retenue | Notes |
+---
+
+## 3. Output Profile Specification (Universal Web MP4)
+The goal is a lightweight file, immediately playable across all browsers (Chrome, Firefox, Safari, iOS/Android) without client-side re-encoding.
+
+| Parameter | Target | Notes |
 | --- | --- | --- |
-| **Conteneur** | MP4 (`.mp4`) | Flag `-movflags +faststart` obligatoire pour démarrage instantané en streaming progressif |
-| **Codec vidéo** | H.264 (`libx264`) | Compatibilité web universelle, profil adapté au web (ex. `high` ou `main` en 8-bit) |
-| **Format pixel** | `yuv420p` (8-bit) | Indispensable pour Safari/iOS et lecteurs web |
-| **Résolution max** | **1080p** (`1920x1080` max selon orientation) | Downscale proportionnel si la source dépasse ; **jamais d'upscale** ; dimensions finales paires |
-| **Cadence (FPS)** | **30 fps max** | Cap à 30 fps si la source est supérieure (ex. 60/120 fps), conservation si inférieure, normalisation CFR si VFR |
-| **Qualité / Poids** | Équilibre poids très réduit / qualité propre | Encodage CRF (avec éventuel plafond bitrate VBV / maxrate pour éviter les pics en streaming) et preset adapté au CPU disponible |
-| **Colorimétrie / HDR** | **SDR 8-bit (`bt709`)** | Détection des sources HDR / 10-bit (iPhone Dolby Vision, HLG, PQ) et **tone-mapping propre vers SDR** |
-| **Audio** | AAC optimisé (ou aucune piste si muet) | Stéréo (ou conservation mono), fréquence standard (44.1/48 kHz), bitrate web modéré ; **tolérance stricte aux vidéos sans audio** |
+| **Container** | MP4 (`.mp4`) | `-movflags +faststart` flag mandatory for instant progressive streaming startup |
+| **Video codec** | H.264 (`libx264`) | Universal web compatibility, web-friendly profile (e.g., `high` or `main` 8-bit) |
+| **Pixel format** | `yuv420p` (8-bit) | Mandatory for Safari/iOS and web players |
+| **Max resolution** | **1080p** (`1920x1080` max depending on orientation) | Proportional downscale if source exceeds; **never upscale**; even final dimensions |
+| **Frame rate (FPS)** | **30 fps max** | Cap at 30 fps if source is higher (e.g., 60/120 fps), keep if lower, normalize VFR to CFR |
+| **Quality / Size** | Balance very small size / clean quality | CRF encoding (with VBV / maxrate cap to avoid streaming spikes) and CPU-appropriate preset |
+| **Colorimetry / HDR** | **SDR 8-bit (`bt709`)** | Detect HDR / 10-bit sources (iPhone Dolby Vision, HLG, PQ) and **cleanly tone-map to SDR** |
+| **Audio** | Optimized AAC (or no track if muted) | Stereo (or keep mono), standard sample rate (44.1/48 kHz), moderate web bitrate; **strict tolerance for muted videos** |
 
 ---
 
-## 4. Architecture & Stack technique
-- **Langage & API** : **Python** avec **FastAPI** pour l'interface HTTP (et/ou point d'entrée **CLI** pour usage direct/tests).
-- **Exécution asynchrone** : **Worker léger + file d'attente** traitant les tâches séquentiellement (1 job actif à la fois par instance) pour protéger le CPU et la RAM.
-- **Moteur média** : **FFmpeg** et **FFprobe** invoqués via sous-processus contrôlés (capture des erreurs, timeout strict, arrêt propre en cas d'annulation/dépassement).
+## 4. Architecture & Tech Stack
+- **Language & Interface**: **Python** with **CLI** (`main.py`) for direct execution, inspection, and batch processing.
+- **Media engine**: **FFmpeg** and **FFprobe** invoked via controlled subprocesses (error capture, strict timeout, clean termination on cancellation/timeout).
 
 ---
 
-## 5. Validation & Garde-fous en entrée
-Avant tout transcodage, chaque fichier entrant doit passer par une phase d'inspection et de protection :
-1. **Analyse `ffprobe` préalable** :
-   - Vérification qu'il s'agit bien d'un média contenant un flux vidéo valide.
-   - Extraction des métadonnées clés : codec, résolution, rotation/SAR/DAR, FPS, pix_fmt, espace colorimétrique (HDR vs SDR), durée, présence d'audio.
-2. **Garde-fous anti-abus / anti-OOM** :
-   - Rejet préalable si la taille, la durée ou les dimensions dépassent des seuils configurables.
-   - Timeout d'exécution borné sur `ffprobe` et `ffmpeg`.
-   - Gestion propre des cas limites : vidéos sans piste audio, vidéos VFR (Variable Frame Rate), métadonnées de rotation mobile, formats variés (`.mov`, `.mkv`, `.webm`, `.avi`, `.gif`, etc.), fichiers corrompus.
+## 5. Input Validation & Guardrails
+Before any transcoding, every input file must go through an inspection and protection phase:
+1. **Preliminary `ffprobe` analysis**:
+   - Verify it is a genuine media file containing a valid video stream.
+   - Extract key metadata: codec, resolution, rotation/SAR/DAR, FPS, pix_fmt, color space (HDR vs SDR), duration, audio presence.
+2. **Anti-abuse / anti-OOM guardrails**:
+   - Early rejection if file size, duration, or dimensions exceed configurable thresholds.
+   - Bounded execution timeout on `ffprobe` and `ffmpeg`.
+   - Clean handling of edge cases: videos without audio, VFR (Variable Frame Rate) videos, mobile rotation metadata, varied formats (`.mov`, `.mkv`, `.webm`, `.avi`, `.gif`, etc.), corrupted files.
 
 ---
 
-## 6. Points volontairement différés (à détailler dans d'autres `.md` de `contexts/`)
-- **Stockage & I/O** : provenance des entrées et destination des sorties (disque local, S3/R2/MinIO, URLs signées, politique de rétention).
-- **Contrat API & File d'attente** : endpoints, statuts de job, webhooks/polling, mécanisme de queue exact.
-- **Tuning FFmpeg précis** : choix exact du CRF, preset, VBV maxrate, filtre de tone-mapping (performance vs qualité sur 1–2 vCPU).
-- **Déploiement & Infra** : Dockerfile, limites cgroups/mémoire, supervision.
+## 6. Intentionally Deferred Points (to be detailed in other `.md` files in `contexts/`)
+- **Storage & I/O**: input sources and output destinations (local disk, S3/R2/MinIO, retention policy).
+- **Exact FFmpeg tuning**: exact CRF, preset, VBV maxrate, tone-mapping filter (performance vs quality on 1–2 vCPU).

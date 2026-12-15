@@ -28,7 +28,7 @@ from scripts.kaggle_batch import (
 
 
 class _FakeExecutor:
-    """Simule rclone et main.py normalize sans exécuter de processus externe."""
+    """Simulate rclone and main.py normalize without spawning external processes."""
 
     def __init__(
         self,
@@ -80,7 +80,7 @@ class _FakeExecutor:
                     return CommandOutput(returncode=0)
             return CommandOutput(returncode=1, stderr=f"unexpected rclone call: {cmd_list}")
 
-        # Appel CLI main.py normalize
+        # CLI call main.py normalize
         input_path = Path(cmd_list[3])
         out_idx = cmd_list.index("-o") + 1
         output_path = Path(cmd_list[out_idx])
@@ -212,7 +212,7 @@ class KaggleBatchTests(unittest.TestCase):
         self.assertIn("gdrive:dst/sub/film [mkv].mp4", executor.uploaded_files)
         self.assertIn("gdrive:dst/solo.mp4", executor.uploaded_files)
 
-        # Vérifie que les options CLI demandées (--device auto, --lang fra, --threads 4) sont passées
+        # Verify that requested CLI options (--device auto, --lang fra, --threads 4) are passed
         cli_calls = [c for c in executor.commands if "normalize" in c]
         self.assertEqual(len(cli_calls), 3)
         for call in cli_calls:
@@ -228,7 +228,7 @@ class KaggleBatchTests(unittest.TestCase):
             self.assertEqual(call[call.index("--timeout") + 1], "14400")
             self.assertIn("--no-log-file", call)
 
-        # Aucun fichier temporaire restant dans in/ et out/, et aucun delete sur Drive
+        # No temporary files left in in/ and out/, and no delete calls on Drive
         self.assertEqual(list((self.work_dir / "in").rglob("*")), [])
         self.assertEqual(list((self.work_dir / "out").rglob("*")), [])
         rclone_subs = [c[3] for c in executor.commands if c[0] == "rclone"]
@@ -246,7 +246,7 @@ class KaggleBatchTests(unittest.TestCase):
             ],
             fail_normalize_for={"bad.mkv"},
         )
-        # Ajoute already_bad.mkv à la source pour vérifier qu'il est sauté via _batch_status.jsonl
+        # Add already_bad.mkv to source to verify it is skipped via _batch_status.jsonl
         executor.source_items.append({"Path": "already_bad.mkv", "Size": 1000})
 
         config = BatchConfig(
@@ -333,7 +333,7 @@ class KaggleBatchTests(unittest.TestCase):
                 {"Path": "moved_away.mkv", "Size": 1000},
                 {"Path": "fresh.mkv", "Size": 1000},
             ],
-            dest_items=[],  # absent de --upload-dir car déplacé ailleurs
+            dest_items=[],  # missing from --upload-dir because moved elsewhere
         )
         config = BatchConfig(
             remote="gdrive",
@@ -357,7 +357,7 @@ class KaggleBatchTests(unittest.TestCase):
         self.assertIn("gdrive:dst/fresh.mp4", executor.uploaded_files)
 
     def test_stops_gracefully_on_time_budget(self) -> None:
-        ticks = iter([0.0, 40000.0])  # dépasse max_session_seconds dès la 1ère vidéo
+        ticks = iter([0.0, 40000.0])  # exceeds max_session_seconds on the 1st video
         executor = _FakeExecutor(source_items=[{"Path": "a.mkv", "Size": 1000}])
         config = BatchConfig(
             remote="gdrive",

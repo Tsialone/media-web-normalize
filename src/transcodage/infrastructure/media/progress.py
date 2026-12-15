@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class FFmpegProgress:
-    """Instantané de progression émis par FFmpeg via -progress pipe:1."""
+    """Progress snapshot emitted by FFmpeg via -progress pipe:1."""
 
     out_time_seconds: float
     speed: float | None = None
@@ -20,7 +20,7 @@ class FFmpegProgress:
 
 
 class LogProgressReporter:
-    """Formate et émet une barre de progression bornée dans les logs."""
+    """Format and emit a bounded progress bar to logs."""
 
     def __init__(
         self,
@@ -51,7 +51,7 @@ class LogProgressReporter:
         self._completed: bool = False
 
     def format_bar(self, percent: float) -> str:
-        """Construit une barre ASCII/Unicode [████░░░░] pour un pourcentage 0..100."""
+        """Build a Unicode progress bar [████░░░░] for a 0..100 percentage."""
         clamped = max(0.0, min(100.0, percent))
         filled = int(round((clamped / 100.0) * self._bar_width))
         empty = self._bar_width - filled
@@ -87,7 +87,7 @@ class LogProgressReporter:
         self._on_update(percent, self._label)
 
     def on_progress(self, progress: FFmpegProgress) -> None:
-        """Reçoit un événement FFmpeg et journalise si le pas ou l'intervalle est atteint."""
+        """Receive an FFmpeg event and log if step or time interval is reached."""
         is_end = progress.progress_state == "end"
         if self._completed and is_end:
             return

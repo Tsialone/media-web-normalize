@@ -13,11 +13,11 @@ _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class LoggingConfigurator:
-    """Configure de manière centralisée les logs console (stderr) et fichier rotatif."""
+    """Centrally configure console (stderr) and rotating file logging."""
 
     @staticmethod
     def get_logger(name: str = _ROOT_LOGGER_NAME) -> logging.Logger:
-        """Retourne un logger rattaché à l'espace de noms transcodage."""
+        """Return a logger under the transcodage namespace."""
         return logging.getLogger(name)
 
     @classmethod
@@ -26,7 +26,7 @@ class LoggingConfigurator:
         config: PipelineConfig,
         log_filename: str = "transcodage.log",
     ) -> logging.Logger:
-        """Configure les handlers du logger racine transcodage selon PipelineConfig."""
+        """Configure root transcodage logger handlers from PipelineConfig."""
         logger = logging.getLogger(_ROOT_LOGGER_NAME)
         cls.reset()
 
@@ -59,7 +59,7 @@ class LoggingConfigurator:
 
     @staticmethod
     def reset() -> None:
-        """Ferme et détache tous les handlers actifs du logger racine transcodage."""
+        """Close and detach all active handlers on the root transcodage logger."""
         logger = logging.getLogger(_ROOT_LOGGER_NAME)
         for handler in list(logger.handlers):
             logger.removeHandler(handler)

@@ -42,13 +42,13 @@ class LogProgressUnitTests(unittest.TestCase):
             target_logger=MemoryLogger(),  # type: ignore[arg-type]
         )
 
-        # 1er événement -> loggué
+        # 1st event -> logged
         reporter.on_progress(FFmpegProgress(out_time_seconds=10.0, speed=2.0, progress_state="continue"))
-        # Delta < 25% -> ignoré (pas de spam)
+        # Delta < 25% -> ignored (no spam)
         reporter.on_progress(FFmpegProgress(out_time_seconds=20.0, speed=2.0, progress_state="continue"))
-        # Delta >= 25% -> loggué
+        # Delta >= 25% -> logged
         reporter.on_progress(FFmpegProgress(out_time_seconds=50.0, speed=2.0, progress_state="continue"))
-        # Fin -> toujours loggué à 100%
+        # End -> always logged at 100%
         reporter.on_progress(FFmpegProgress(out_time_seconds=100.0, speed=2.0, progress_state="end"))
 
         self.assertEqual(len(lines), 3)

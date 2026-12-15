@@ -1,4 +1,4 @@
-"""Adaptateurs système FFmpeg / FFprobe et espaces temporaires."""
+"""FFmpeg / FFprobe system adapters and temporary workspaces."""
 
 from transcodage.infrastructure.media.ffmpeg_builder import FFmpegCommandBuilder
 from transcodage.infrastructure.media.progress import FFmpegProgress, LogProgressReporter

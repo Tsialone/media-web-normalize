@@ -88,7 +88,7 @@ _STATIC_IMAGE_FORMATS = frozenset({
 
 
 class BaseVideo:
-    """Classe mère concrète représentant toute vidéo existante sur disque."""
+    """Concrete base class representing any video file existing on disk."""
 
     def __init__(
         self,
@@ -102,33 +102,33 @@ class BaseVideo:
 
     @property
     def path(self) -> Path:
-        """Chemin du fichier vidéo sur disque."""
+        """Path to the video file on disk."""
         return self._path
 
     @property
     def config(self) -> PipelineConfig:
-        """Configuration associée au traitement de cette vidéo."""
+        """Pipeline configuration associated with this video."""
         return self._config
 
     @property
     def runner(self) -> CommandRunner:
-        """Exécuteur média utilisé pour analyser ou manipuler cette vidéo."""
+        """Media command runner used to inspect or process this video."""
         return self._runner
 
     @property
     def exists(self) -> bool:
-        """Indique si le fichier existe sur le disque."""
+        """Return whether the file exists on disk."""
         return self._path.is_file()
 
     @property
     def size_bytes(self) -> int:
-        """Taille du fichier en octets (0 s'il n'existe pas)."""
+        """File size in bytes (0 if it does not exist)."""
         if not self.exists:
             return 0
         return self._path.stat().st_size
 
     def _validate_file_constraints(self) -> None:
-        """Vérifie l'existence, la non-vacuité et la limite de taille du fichier."""
+        """Validate file existence, non-emptiness, and size limit."""
         if not self.exists:
             raise InvalidMediaError(f"Video file does not exist: {self._path}")
         size = self.size_bytes
@@ -140,7 +140,7 @@ class BaseVideo:
             )
 
     def _probe_json(self) -> dict[str, Any]:
-        """Exécute ffprobe au format JSON et retourne la structure brute validée."""
+        """Run ffprobe in JSON mode and return the validated raw structure."""
         result = self._runner.run_ffprobe(
             [
                 "-v",
@@ -168,7 +168,7 @@ class BaseVideo:
 
     @staticmethod
     def _find_primary_video_stream(streams: list[dict[str, Any]]) -> dict[str, Any]:
-        """Retourne le premier flux vidéo réel en excluant les pochettes embarquées."""
+        """Return the first real video stream, excluding embedded cover art."""
         for stream in streams:
             if stream.get("codec_type") != "video":
                 continue
@@ -198,7 +198,7 @@ class BaseVideo:
         probe_data: dict[str, Any],
         primary_video_stream: dict[str, Any],
     ) -> float:
-        """Extrait une durée positive depuis le conteneur ou le flux vidéo principal."""
+        """Extract a positive duration from the container or primary video stream."""
         format_info = probe_data.get("format") or {}
         duration = self._parse_positive_float(format_info.get("duration"))
         if duration is None:
@@ -232,7 +232,7 @@ class BaseVideo:
         primary_video_stream: dict[str, Any],
         container_duration: float,
     ) -> tuple[list[str], list[str]]:
-        """Vérifie dimensions, start_time et cohérence des durées."""
+        """Check dimensions, start_time, and duration consistency."""
         errors: list[str] = []
         warnings: list[str] = []
 
@@ -293,7 +293,7 @@ class BaseVideo:
         duration_seconds: float,
         full_decode: bool,
     ) -> tuple[int, list[str]]:
-        """Exécute un décodage complet ou échantillonné (début/milieu/fin) avec -xerror."""
+        """Run a full or sampled (start/middle/end) decode check with -xerror."""
         use_full = (
             full_decode
             or self._config.health_check_mode.lower() == "full"
@@ -341,7 +341,7 @@ class BaseVideo:
         return report
 
     def check_health(self, *, full_decode: bool = False) -> HealthReport:
-        """Vérifie l'intégrité, la présence d'un flux vidéo et la décodabilité."""
+        """Verify integrity, presence of a video stream, and decodability."""
         effective_mode = (
             "full"
             if (full_decode or self._config.health_check_mode.lower() == "full")
@@ -464,7 +464,7 @@ class BaseVideo:
         )
 
     def extract_profile(self) -> MediaProfile:
-        """Extrait les points clés du conteneur et des flux pour la normalisation."""
+        """Extract container and stream key features for normalization."""
         logger.info("Extracting media profile for '%s'", self._path)
         self._validate_file_constraints()
         probe_data = self._probe_json()
@@ -505,7 +505,7 @@ class BaseVideo:
         self,
         profile: MediaProfile | None = None,
     ) -> CompatibilityMatrixReport:
-        """Évalue la vidéo face à la matrice WebCompatibilityCriteria."""
+        """Evaluate the video against WebCompatibilityCriteria."""
         resolved_profile = profile if profile is not None else self.extract_profile()
         evaluator = WebCompatibilityEvaluator(
             criteria=self._config.web_criteria,
@@ -519,7 +519,7 @@ class BaseVideo:
         profile: MediaProfile | None = None,
         matrix: CompatibilityMatrixReport | None = None,
     ) -> NormalizationPlan:
-        """Détermine la décision et les transformations exactes pour normaliser la vidéo."""
+        """Determine the exact decision and transforms to normalize the video."""
         resolved_health = health if health is not None else self.check_health()
         resolved_profile = profile
         resolved_matrix = matrix
@@ -544,7 +544,7 @@ class BaseVideo:
         self,
         output_path: Path,
     ) -> tuple[HealthReport, CompatibilityMatrixReport]:
-        """Vérifie après traitement que le MP4 généré est sain et conforme Web."""
+        """Verify after processing that the generated MP4 is healthy and Web-compliant."""
         if not output_path.is_file() or output_path.stat().st_size <= 0:
             raise TranscodeError(f"Normalized output file is missing or empty: {output_path}")
 
@@ -574,7 +574,7 @@ class BaseVideo:
         apply_faststart: bool | None,
         on_progress: Callable[[float, str], None] | None,
     ) -> None:
-        """Exécute la copie ou la commande FFmpeg pour produire target_path."""
+        """Run file copy or FFmpeg command to produce target_path."""
         from transcodage.infrastructure.media.ffmpeg_builder import FFmpegCommandBuilder
         from transcodage.infrastructure.media.progress import LogProgressReporter
 
@@ -649,7 +649,7 @@ class BaseVideo:
                 temp_output.unlink(missing_ok=True)
 
     def _build_cfr_fallback_plan(self, plan: NormalizationPlan) -> NormalizationPlan:
-        """Construit un plan de ré-encodage vidéo CFR si une copie vidéo a produit du VFR."""
+        """Build a CFR video re-encode plan if a video copy produced VFR."""
         next_action = (
             NormalizationAction.TRANSCODE_FULL
             if plan.requires_audio_encode
@@ -673,7 +673,7 @@ class BaseVideo:
         apply_faststart: bool | None = None,
         on_progress: Callable[[float, str], None] | None = None,
     ) -> NormalizationResult:
-        """Exécute la normalisation MP4 Web (copy, remux ou transcodage) avec post-contrôle."""
+        """Execute Web MP4 normalization (copy, remux, or transcode) with post-check."""
         started_at = time.monotonic()
         input_size = self.size_bytes
         target_path = Path(output_path)
@@ -763,7 +763,7 @@ class BaseVideo:
 
 
 class VideoSegment(BaseVideo):
-    """Segment vidéo issu d'un découpage, héritant des comportements de BaseVideo."""
+    """Video segment produced by splitting, inheriting BaseVideo behaviors."""
 
     def __init__(
         self,
@@ -783,27 +783,27 @@ class VideoSegment(BaseVideo):
 
     @property
     def index(self) -> int:
-        """Position ordonnée du segment (0, 1, 2...)."""
+        """Ordered segment position (0, 1, 2...)."""
         return self._index
 
     @property
     def duration_seconds(self) -> float:
-        """Durée estimée ou mesurée du segment en secondes."""
+        """Estimated or measured segment duration in seconds."""
         return self._duration_seconds
 
     @property
     def is_temporary(self) -> bool:
-        """Indique si le segment est un fichier temporaire créé lors du découpage."""
+        """Whether the segment is a temporary file created during splitting."""
         return self._is_temporary
 
     @property
     def parent_path(self) -> Path | None:
-        """Chemin de la vidéo source d'origine."""
+        """Path to the original source video."""
         return self._parent_path
 
 
 class SourceVideo(BaseVideo):
-    """Vidéo source en entrée capable de se découper en segments ordonnés."""
+    """Source input video capable of splitting itself into ordered segments."""
 
     @staticmethod
     def _ensure_segmentable_format(format_name: str) -> None:
@@ -835,7 +835,7 @@ class SourceVideo(BaseVideo):
         primary_video_index: int,
         target_ext: str,
     ) -> list[str]:
-        """Sélectionne uniquement les flux compatibles afin d'exclure data/tmcd/attached_pic."""
+        """Select only compatible streams, excluding data/tmcd/attached_pic."""
         map_args: list[str] = ["-map", f"0:{primary_video_index}"]
 
         for stream in streams:
@@ -887,7 +887,7 @@ class SourceVideo(BaseVideo):
         workspace: Workspace,
         parts: PartSelection | None = None,
     ) -> list[VideoSegment]:
-        """Découpe la vidéo en segments de X minutes et conserve les parties demandées."""
+        """Split the video into X-minute segments and keep requested parts."""
         logger.info(
             "Starting split for '%s' (segment_minutes=%d, parts=%s)",
             self._path,

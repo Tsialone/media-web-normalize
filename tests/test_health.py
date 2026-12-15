@@ -21,7 +21,7 @@ from transcodage import (  # noqa: E402
 
 
 class FakeHealthRunner:
-    """Faux CommandRunner en mémoire pour tester BaseVideo.check_health."""
+    """In-memory fake CommandRunner to test BaseVideo.check_health."""
 
     def __init__(
         self,

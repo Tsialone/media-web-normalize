@@ -1,4 +1,4 @@
-"""Domaine métier de l'analyse, compatibilité et normalisation vidéo."""
+"""Video analysis, compatibility, and normalization domain."""
 
 from transcodage.domain.media.compatibility import (
     CompatibilityLevel,

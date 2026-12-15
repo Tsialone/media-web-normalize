@@ -1,204 +1,186 @@
-# Guide d'Exécution (`run.md`)
+# Execution Guide (`run.md`)
 
-> **État actuel (Sprint 3 terminé)** :
-> - **CLI Vidéo** : normalisation complète vers MP4 Web (`normalize`), matrice de compatibilité + décision (`check-web`), inspection (`inspect`), vérification de santé (`check`) et découpage (`split`) via `main.py`.
-> - **API Web & Worker** : serveur FastAPI + Worker 1-job (`serve`) et migrations Alembic (`migrate`) — voir aussi [run-web.md](run-web.md) pour le détail API & Docker.
+> **Current status (CLI-only mode)**:
+> - **Video CLI**: full normalization to Web MP4 (`normalize`), compatibility matrix + decision (`check-web`), inspection (`inspect`), health check (`check`), and splitting (`split`) via `main.py`.
 
 ---
 
-## 1. Préparer une vidéo
+## 1. Prepare a Video
 
-Placez votre fichier vidéo dans **`storage/inputs/`**, par exemple :
+Place your video file in **`storage/inputs/`**, for example:
 
 ```text
-storage/inputs/ma_video.mp4
+storage/inputs/my_video.mp4
 ```
 
-*(Vous pouvez aussi passer un nom relatif dans `storage/segments/`, ex. `ma_video/segment_0000.mp4`, ou un chemin complet.)*
+*(You can also pass a relative name inside `storage/segments/`, e.g. `my_video/segment_0000.mp4`, or a full path.)*
 
 ---
 
-## 2. Commandes disponibles (`main.py`)
+## 2. Available Commands (`main.py`)
 
-### A. Normaliser une vidéo vers MP4 Web (`normalize`) *(recommandée)*
+### A. Normalize a Video to Web MP4 (`normalize`) *(recommended)*
 
-Par défaut (**Option A — flux direct**), `normalize` traite la vidéo en continu sans créer de segments intermédiaires (1x disque supplémentaire seulement) : santé, extraction, matrice Web, décision optimale (`REMUX` ou `TRANSCODE_*`), traitement sous ressources limitées (`veryfast`, `CRF 23`, `4 Mbps`, `AAC 128k`, `-threads 2`) et validation finale :
-
-```powershell
-python main.py normalize ma_video.mp4
-```
-
-Le fichier final est créé par défaut dans **`storage/outputs/<nom_du_fichier>.mp4`**.
-
-Options utiles :
-- Sélectionner la langue audio à conserver en mono-audio (ex. `fra`, `eng`) :
-  ```powershell
-  python main.py normalize ma_video.mkv --lang fra
-  ```
-- Choisir le périphérique d'encodage (`cpu` par défaut, `gpu` pour NVENC/QSV/AMF, ou `auto`) :
-  ```powershell
-  python main.py normalize ma_video.mkv --lang fra --device gpu
-  ```
-- Tester rapidement une seule partie de la vidéo (active le découpage, ex. partie 1 de 1 minute) :
-  ```powershell
-  python main.py normalize ma_video.mkv --minutes 1 --parts "[1:1]" --lang fra
-  ```
-- Forcer le mode découpage par tranches sur toute la vidéo (`--split`) :
-  ```powershell
-  python main.py normalize ma_video.mkv --minutes 5 --split --lang fra
-  ```
-- Spécifier un chemin de sortie personnalisé ou un preset CPU plus rapide :
-  ```powershell
-  python main.py normalize ma_video.mkv --lang fra --output storage/outputs/demo.mp4 --preset faster
-  ```
-- Sortie JSON :
-  ```powershell
-  python main.py normalize ma_video.mkv --lang fra --json
-  ```
-
----
-
-### B. Évaluer la compatibilité Web et la décision (`check-web`)
-
-Affiche la matrice complète des critères Web (`PASS` / `WARN` / `FAIL`), le score global, le niveau (`FULL`, `PARTIAL`, `INCOMPATIBLE`) et la **décision recommandée** (`COPY_AS_IS`, `REMUX`, `TRANSCODE_AUDIO`, `TRANSCODE_VIDEO`, `TRANSCODE_FULL`, `REJECT`) :
+By default (**Option A — direct stream**), `normalize` processes the video continuously without creating intermediate segments (only 1x extra disk space): health check, profile extraction, Web matrix, optimal decision (`REMUX` or `TRANSCODE_*`), resource-constrained processing (`veryfast`, `CRF 23`, `4 Mbps`, `AAC 128k`, `-threads 2`), and final validation:
 
 ```powershell
-python main.py check-web ma_video.mp4
+python main.py normalize my_video.mp4
 ```
 
-Options utiles :
-- Privilégier une langue audio cible sur une vidéo multi-audio (ex. `fra`, `eng`) :
+The final file is created by default in **`storage/outputs/<filename>.mp4`**.
+
+Useful options:
+- Select the audio language to keep as single-track audio (e.g. `fra`, `eng`):
   ```powershell
-  python main.py check-web ma_video.mkv --lang fra
+  python main.py normalize my_video.mkv --lang fra
   ```
-- Combiner avec le découpage et exporter en JSON :
+- Choose the encoding device (`cpu` by default, `gpu` for NVENC/QSV/AMF, or `auto`):
   ```powershell
-  python main.py check-web ma_video.mkv --minutes 1 --parts "[1:2]" --lang fra --json --cleanup
+  python main.py normalize my_video.mkv --lang fra --device gpu
+  ```
+- Quickly test a single part of the video (enables splitting, e.g. part 1 of 1 minute):
+  ```powershell
+  python main.py normalize my_video.mkv --minutes 1 --parts "[1:1]" --lang fra
+  ```
+- Force chunked splitting mode over the entire video (`--split`):
+  ```powershell
+  python main.py normalize my_video.mkv --minutes 5 --split --lang fra
+  ```
+- Specify a custom output path or a faster CPU preset:
+  ```powershell
+  python main.py normalize my_video.mkv --lang fra --output storage/outputs/demo.mp4 --preset faster
+  ```
+- JSON output:
+  ```powershell
+  python main.py normalize my_video.mkv --lang fra --json
   ```
 
 ---
 
-### C. Inspection complète (`inspect`)
+### B. Evaluate Web Compatibility and Decision (`check-web`)
 
-Enchaîne tout le flux du Sprint 1 : découpage si nécessaire, vérification de santé et extraction de toutes les caractéristiques (conteneur, vidéo, HDR/rotation/VFR, audio, sous-titres) :
+Displays the full Web criteria matrix (`PASS` / `WARN` / `FAIL`), overall score, compatibility level (`FULL`, `PARTIAL`, `INCOMPATIBLE`), and **recommended decision** (`COPY_AS_IS`, `REMUX`, `TRANSCODE_AUDIO`, `TRANSCODE_VIDEO`, `TRANSCODE_FULL`, `REJECT`):
 
 ```powershell
-python main.py inspect ma_video.mp4
+python main.py check-web my_video.mp4
 ```
 
-Options utiles :
-- Découper par tranches de 1 minute et n'inspecter que les parties 1 à 2 :
+Useful options:
+- Prioritize a target audio language on a multi-audio video (e.g. `fra`, `eng`):
   ```powershell
-  python main.py inspect ma_video.mp4 --minutes 1 --parts "[1:2]"
+  python main.py check-web my_video.mkv --lang fra
   ```
-- Sortie structurée au format JSON (pratique pour debug ou futur moteur de décision) :
+- Combine with splitting and export as JSON:
   ```powershell
-  python main.py inspect ma_video.mp4 --json
-  ```
-- Nettoyer automatiquement les segments temporaires en fin d'analyse :
-  ```powershell
-  python main.py inspect ma_video.mp4 --minutes 1 --cleanup
+  python main.py check-web my_video.mkv --minutes 1 --parts "[1:2]" --lang fra --json --cleanup
   ```
 
 ---
 
-### D. Vérifier uniquement la santé d'une vidéo (`check`)
+### C. Full Inspection (`inspect`)
+
+Runs the entire Sprint 1 flow: splitting if needed, health check, and extraction of all characteristics (container, video, HDR/rotation/VFR, audio, subtitles):
 
 ```powershell
-python main.py check ma_video.mp4
+python main.py inspect my_video.mp4
 ```
 
-Vérifie : conteneur valide, flux vidéo réel (hors pochette), dimensions/durée, cohérence des timestamps et intégrité de décodage (décodage complet si `<= 30s`, sinon sondage rapide début/milieu/fin ; ajoutez `--full` pour forcer le décodage intégral 100 %).
+Useful options:
+- Split into 1-minute chunks and inspect only parts 1 to 2:
+  ```powershell
+  python main.py inspect my_video.mp4 --minutes 1 --parts "[1:2]"
+  ```
+- Structured JSON output (useful for debugging or downstream automation):
+  ```powershell
+  python main.py inspect my_video.mp4 --json
+  ```
+- Automatically clean up temporary segments after analysis:
+  ```powershell
+  python main.py inspect my_video.mp4 --minutes 1 --cleanup
+  ```
 
 ---
 
-### E. Découper uniquement une vidéo (`split`)
+### D. Check Video Health Only (`check`)
 
 ```powershell
-python main.py split ma_video.mp4 --minutes 1
+python main.py check my_video.mp4
 ```
 
-Options utiles :
-- Garder uniquement certaines parties (`[1:2]`, `1:2`, `2:`, `:2`, `2`, `1,3`, numérotation à partir de `1`) :
+Checks: valid container, real video stream (excluding `attached_pic`), dimensions/duration, timestamp consistency, and decoding integrity (full decode if `<= 30s`, otherwise fast start/middle/end sampling; add `--full` to force 100% full decode).
+
+---
+
+### E. Split Video Only (`split`)
+
+```powershell
+python main.py split my_video.mp4 --minutes 1
+```
+
+Useful options:
+- Keep only specific parts (`[1:2]`, `1:2`, `2:`, `:2`, `2`, `1,3`, 1-indexed):
   ```powershell
-  python main.py split ma_video.mp4 --minutes 1 --parts "[1:2]"
+  python main.py split my_video.mp4 --minutes 1 --parts "[1:2]"
   ```
-- Découper **et** vérifier la santé de chaque segment conservé :
+- Split **and** check the health of each kept segment:
   ```powershell
-  python main.py split ma_video.mp4 --minutes 1 --parts "[1:2]" --check
+  python main.py split my_video.mp4 --minutes 1 --parts "[1:2]" --check
   ```
-- Personnaliser le dossier de sortie *(par défaut : `storage/segments/<nom_du_fichier>/`)* :
+- Customize output folder *(default: `storage/segments/<filename>/`)*:
   ```powershell
-  python main.py split ma_video.mp4 --minutes 1 --job-id test1
+  python main.py split my_video.mp4 --minutes 1 --job-id test1
   ```
-- Nettoyer les segments temporaires juste après :
+- Clean up temporary segments right after:
   ```powershell
-  python main.py split ma_video.mp4 --minutes 1 --cleanup
+  python main.py split my_video.mp4 --minutes 1 --cleanup
   ```
 
 ---
 
 ## 3. Logs
 
-À chaque exécution de `main.py`, les logs sont enregistrés dans :
-- **Fichier rotatif** : **`storage/logs/transcodage.log`** *(5 Mo max par fichier, 3 sauvegardes)*.
-- **Console** : sur `stderr` (la sortie JSON `--json` sur `stdout` reste propre).
+On every `main.py` run, logs are written to:
+- **Rotating file**: **`storage/logs/transcodage.log`** *(5 MB max per file, 3 backups)*.
+- **Console**: `stderr` (so `--json` output on `stdout` stays clean).
 
-Options communes à toutes les commandes (`inspect`, `check`, `split`) :
-- Changer le niveau (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) :
+Common options across all commands:
+- Change log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`):
   ```powershell
-  python main.py inspect ma_video.mp4 --log-level DEBUG
+  python main.py inspect my_video.mp4 --log-level DEBUG
   ```
-- Désactiver l'écriture dans le fichier de log :
+- Disable writing to the log file:
   ```powershell
-  python main.py check ma_video.mp4 --no-log-file
+  python main.py check my_video.mp4 --no-log-file
   ```
 
 ---
 
-## 4. API FastAPI, Migrations & Docker (`serve` / `migrate`)
+## 4. Google Drive / Kaggle Batch (`scripts/kaggle_batch.py`)
 
-```powershell
-# Appliquer les migrations SQLite/Alembic
-.\.venv\Scripts\python.exe main.py migrate
-
-# Démarrer l'API REST FastAPI + Worker (Swagger sur http://127.0.0.1:8000/docs)
-.\.venv\Scripts\python.exe main.py serve --host 127.0.0.1 --port 8000
-
-# Lancer via Docker Compose (petit VPS : 1.5 vCPU / 1536 Mo RAM)
-docker compose up --build -d
-```
-
-Pour les exemples complets `curl` / PowerShell (`/auth/register`, `/auth/login`, `/jobs`, `/jobs/{id}/download`), consultez [run-web.md](run-web.md).
-
----
-
-## 5. Batch Google Drive / Kaggle (`scripts/kaggle_batch.py`)
-
-Exécution séquentielle (1 vidéo à la fois) depuis Google Drive via `rclone` et `main.py normalize`, sans jamais supprimer les originaux :
+Sequential execution (1 video at a time) from Google Drive via `rclone` and `main.py normalize`, without ever deleting originals:
 
 ```bash
-python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4"
+python scripts/kaggle_batch.py --remote gdrive --source-dir "movies" --upload-dir "movies_mp4"
 ```
 
-Reprise et gestion des erreurs (via `.log_<nom_dossier_source>` et `state` synchronisés dans `--upload-dir`) :
-- **Retenter uniquement les vidéos en échec (`[error]`)** :
+Resume and error handling (via `.log_<source_folder_name>` and `state` synced in `--upload-dir`):
+- **Retry only failed videos (`[error]`)**:
   ```bash
-  python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4" --only-errors
+  python scripts/kaggle_batch.py --remote gdrive --source-dir "movies" --upload-dir "movies_mp4" --only-errors
   ```
-- **Tout relancer en incluant aussi les anciens échecs** :
+- **Re-run everything including previous failures**:
   ```bash
-  python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4" --retry-failed
+  python scripts/kaggle_batch.py --remote gdrive --source-dir "movies" --upload-dir "movies_mp4" --retry-failed
   ```
-- **Prévisualiser la file sans télécharger ni transcoder** :
+- **Preview the queue without downloading or transcoding**:
   ```bash
-  python scripts/kaggle_batch.py --remote gdrive_jellyfin --source-dir "films" --upload-dir "films_mp4" --only-errors --dry-run
+  python scripts/kaggle_batch.py --remote gdrive --source-dir "movies" --upload-dir "movies_mp4" --only-errors --dry-run
   ```
 
 ---
 
-## 6. Lancer tous les tests du projet
+## 5. Run All Project Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pytest -q
 ```

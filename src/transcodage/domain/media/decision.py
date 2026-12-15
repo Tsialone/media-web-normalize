@@ -44,7 +44,7 @@ _REMUX_KEYS = frozenset({
 
 
 class NormalizationAction(str, Enum):
-    """Décision globale prise pour normaliser un média vers MP4 Web."""
+    """Overall action chosen to normalize a media file to Web MP4."""
 
     REJECT = "reject"
     COPY_AS_IS = "copy_as_is"
@@ -55,7 +55,7 @@ class NormalizationAction(str, Enum):
 
 
 class VideoTransform(str, Enum):
-    """Transformations vidéo activées lors d'un ré-encodage."""
+    """Video transforms enabled during re-encoding."""
 
     AUTOROTATE = "autorotate"
     HDR_TONEMAP_TO_SDR = "hdr_tonemap_to_sdr"
@@ -69,7 +69,7 @@ class VideoTransform(str, Enum):
 
 
 class AudioTransform(str, Enum):
-    """Transformations audio activées lors du traitement."""
+    """Audio transforms enabled during processing."""
 
     MUTE_AN = "mute_an"
     COPY_STREAM = "copy_stream"
@@ -80,7 +80,7 @@ class AudioTransform(str, Enum):
 
 @dataclass(frozen=True)
 class NormalizationPlan:
-    """Plan de normalisation déterministe déduit de la santé et de la matrice Web."""
+    """Deterministic normalization plan derived from health and Web matrix."""
 
     action: NormalizationAction
     reasons: tuple[str, ...]
@@ -118,7 +118,7 @@ class NormalizationPlan:
 
 @dataclass(frozen=True)
 class NormalizationResult:
-    """Résultat complet d'un traitement de normalisation vers MP4 Web."""
+    """Complete result of a Web MP4 normalization run."""
 
     source_path: Path
     output_path: Path
@@ -132,14 +132,14 @@ class NormalizationResult:
 
     @property
     def compression_ratio_percent(self) -> float:
-        """Pourcentage de réduction de taille (positif = fichier plus léger)."""
+        """Size reduction percentage (positive = smaller file)."""
         if self.input_size_bytes <= 0:
             return 0.0
         return round((1.0 - (self.output_size_bytes / self.input_size_bytes)) * 100.0, 1)
 
 
 class NormalizationPlanner:
-    """Calcule le plan optimal (remux vs transcodage ciblé) sous ressources limitées."""
+    """Compute the optimal plan (remux vs targeted transcode) under limited resources."""
 
     def __init__(
         self,
@@ -164,7 +164,7 @@ class NormalizationPlanner:
         profile: MediaProfile | None,
         matrix: CompatibilityMatrixReport | None,
     ) -> NormalizationPlan:
-        """Élabore un NormalizationPlan traçable à partir des analyses du Sprint 1 et 2-1."""
+        """Build a traceable NormalizationPlan from health, profile, and matrix checks."""
         if not health.is_healthy or profile is None or matrix is None:
             reasons = health.errors if health.errors else ("Média non sain ou profil manquant",)
             plan = NormalizationPlan(

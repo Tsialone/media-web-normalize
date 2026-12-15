@@ -9,7 +9,6 @@ import tempfile
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _VALID_HEALTH_MODES = frozenset({"sample", "full"})
 _VALID_DEVICES = frozenset({"cpu", "gpu", "auto"})
-_VALID_COOKIE_SAMESITE = frozenset({"lax", "strict", "none"})
 _VALID_GPU_ENCODERS = frozenset({
     "auto",
     "h264_nvenc",
@@ -21,16 +20,16 @@ _VALID_GPU_ENCODERS = frozenset({
 
 @dataclass(frozen=True)
 class WebCompatibilityCriteria:
-    """Matrice des critères et seuils de compatibilité Web pour un MP4 universel."""
+    """Web compatibility criteria and thresholds matrix for a universal MP4."""
 
-    # Conteneur & métadonnées
+    # Container & metadata
     allowed_container_formats: tuple[str, ...] = ("mp4",)
     required_extension: str = ".mp4"
     require_faststart: bool = True
     reject_sensitive_metadata: bool = True
     reject_extra_streams: bool = True
 
-    # Flux vidéo
+    # Video stream
     allowed_video_codecs: tuple[str, ...] = ("h264",)
     required_pix_fmt: str = "yuv420p"
     max_bit_depth: int = 8
@@ -47,7 +46,7 @@ class WebCompatibilityCriteria:
     preferred_color_primaries: str = "bt709"
     preferred_color_range: str = "tv"
 
-    # Flux audio & sous-titres
+    # Audio & subtitle streams
     allowed_audio_codecs: tuple[str, ...] = ("aac",)
     allowed_sample_rates: tuple[int, ...] = (44100, 48000)
     max_channels: int = 2
@@ -68,7 +67,7 @@ class WebCompatibilityCriteria:
 
 @dataclass(frozen=True)
 class PipelineConfig:
-    """Configuration typée du pipeline d'inspection et de normalisation."""
+    """Typed configuration for the inspection and normalization pipeline."""
 
     segment_minutes: int = 5
     max_file_size_mb: int = 10048
@@ -82,23 +81,7 @@ class PipelineConfig:
     default_source_dir: Path = Path("storage/inputs")
     default_segments_dir: Path = Path("storage/segments")
     default_output_dir: Path = Path("storage/outputs")
-    default_api_inputs_dir: Path = Path("storage/api_inputs")
-    default_files_dir: Path = Path("storage/files")
     default_logs_dir: Path = Path("storage/logs")
-    database_url: str = "sqlite:///storage/transcodage.db"
-    jwt_secret_key: str = "dev-insecure-change-me-in-prod"
-    jwt_expire_minutes: int = 1440
-    auth_cookie_name: str = "transcodage_access_token"
-    auth_cookie_secure: bool = False
-    auth_cookie_samesite: str = "lax"
-    cors_allowed_origins: tuple[str, ...] = (
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    )
-    job_retention_hours: int = 24
-    file_retention_hours: int = 24
     log_level: str = "INFO"
     log_to_file: bool = True
     log_to_console: bool = True
@@ -108,7 +91,7 @@ class PipelineConfig:
     ffmpeg_binary: str = "ffmpeg"
     ffprobe_binary: str = "ffprobe"
 
-    # Paramètres d'encodage sous ressources limitées (1-2 vCPU, 1-2 Go RAM)
+    # Encoding parameters under limited resources (1-2 vCPU, 1-2 GB RAM)
     processing_device: str = "cpu"
     gpu_encoder: str = "auto"
     ffmpeg_preset: str = "veryfast"
@@ -149,28 +132,10 @@ class PipelineConfig:
             raise ValueError("video_maxrate_kbps and video_bufsize_kbps must be positive")
         if self.ffmpeg_threads <= 0:
             raise ValueError("ffmpeg_threads must be strictly positive")
-        if not self.database_url.strip():
-            raise ValueError("database_url cannot be empty")
-        if not self.jwt_secret_key.strip():
-            raise ValueError("jwt_secret_key cannot be empty")
-        if self.jwt_expire_minutes <= 0:
-            raise ValueError("jwt_expire_minutes must be strictly positive")
-        if not self.auth_cookie_name.strip():
-            raise ValueError("auth_cookie_name cannot be empty")
-        if self.auth_cookie_samesite.lower() not in _VALID_COOKIE_SAMESITE:
-            raise ValueError(
-                f"Unsupported auth_cookie_samesite: {self.auth_cookie_samesite!r}"
-            )
-        if "*" in self.cors_allowed_origins:
-            raise ValueError("Wildcard '*' cannot be used in cors_allowed_origins with credentials")
-        if self.job_retention_hours <= 0:
-            raise ValueError("job_retention_hours must be strictly positive")
-        if self.file_retention_hours <= 0:
-            raise ValueError("file_retention_hours must be strictly positive")
 
     @classmethod
     def from_env(cls, **overrides: object) -> PipelineConfig:
-        """Construit une configuration depuis les variables d'environnement TRANSCODAGE_*."""
+        """Build configuration from TRANSCODAGE_* environment variables."""
         defaults = cls()
         storage_root = os.getenv("TRANSCODAGE_STORAGE_DIR")
         kwargs: dict[str, object] = {}
@@ -181,16 +146,10 @@ class PipelineConfig:
                 default_source_dir=root / "inputs",
                 default_segments_dir=root / "segments",
                 default_output_dir=root / "outputs",
-                default_api_inputs_dir=root / "api_inputs",
-                default_files_dir=root / "files",
                 default_logs_dir=root / "logs",
             )
 
         str_env_map = {
-            "TRANSCODAGE_DATABASE_URL": "database_url",
-            "TRANSCODAGE_JWT_SECRET_KEY": "jwt_secret_key",
-            "TRANSCODAGE_AUTH_COOKIE_NAME": "auth_cookie_name",
-            "TRANSCODAGE_AUTH_COOKIE_SAMESITE": "auth_cookie_samesite",
             "TRANSCODAGE_PROCESSING_DEVICE": "processing_device",
             "TRANSCODAGE_FFMPEG_PRESET": "ffmpeg_preset",
             "TRANSCODAGE_LOG_LEVEL": "log_level",
@@ -201,22 +160,8 @@ class PipelineConfig:
             if raw_val is not None and raw_val.strip():
                 kwargs[attr_name] = raw_val.strip()
 
-        raw_secure = os.getenv("TRANSCODAGE_AUTH_COOKIE_SECURE")
-        if raw_secure is not None and raw_secure.strip():
-            kwargs["auth_cookie_secure"] = raw_secure.strip().lower() in {"1", "true", "yes", "on"}
-
-        raw_origins = os.getenv("TRANSCODAGE_CORS_ORIGINS")
-        if raw_origins is not None:
-            kwargs["cors_allowed_origins"] = tuple(
-                origin.strip().rstrip("/")
-                for origin in raw_origins.split(",")
-                if origin.strip()
-            )
-
         path_env_map = {
             "TRANSCODAGE_OUTPUT_DIR": "default_output_dir",
-            "TRANSCODAGE_API_INPUTS_DIR": "default_api_inputs_dir",
-            "TRANSCODAGE_FILES_DIR": "default_files_dir",
             "TRANSCODAGE_LOGS_DIR": "default_logs_dir",
         }
         for env_name, attr_name in path_env_map.items():
@@ -225,9 +170,6 @@ class PipelineConfig:
                 kwargs[attr_name] = Path(raw_val.strip())
 
         int_env_map = {
-            "TRANSCODAGE_JWT_EXPIRE_MINUTES": "jwt_expire_minutes",
-            "TRANSCODAGE_JOB_RETENTION_HOURS": "job_retention_hours",
-            "TRANSCODAGE_FILE_RETENTION_HOURS": "file_retention_hours",
             "TRANSCODAGE_MAX_FILE_SIZE_MB": "max_file_size_mb",
             "TRANSCODAGE_MAX_DURATION_SECONDS": "max_duration_seconds",
             "TRANSCODAGE_TRANSCODE_TIMEOUT_SECONDS": "transcode_timeout_seconds",
@@ -243,10 +185,10 @@ class PipelineConfig:
 
     @property
     def segment_seconds(self) -> int:
-        """Retourne la durée d'un segment en secondes."""
+        """Return segment duration in seconds."""
         return self.segment_minutes * 60
 
     @property
     def max_file_size_bytes(self) -> int:
-        """Retourne la taille maximale autorisée en octets."""
+        """Return maximum allowed file size in bytes."""
         return self.max_file_size_mb * 1024 * 1024

@@ -22,7 +22,7 @@ from transcodage import (  # noqa: E402
 
 
 class FakeExtractRunner:
-    """Faux CommandRunner en mémoire pour tester BaseVideo.extract_profile."""
+    """In-memory fake CommandRunner to test BaseVideo.extract_profile."""
 
     def __init__(self, probe_responses: dict[str, CommandResult]) -> None:
         self.probe_responses = probe_responses

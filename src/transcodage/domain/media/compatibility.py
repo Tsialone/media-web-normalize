@@ -12,14 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 class RequirementSeverity(str, Enum):
-    """Criticité d'un critère de la matrice de compatibilité Web."""
+    """Severity level of a Web compatibility matrix criterion."""
 
     REQUIRED = "required"
     RECOMMENDED = "recommended"
 
 
 class RequirementStatus(str, Enum):
-    """État d'un critère vérifié (case cochée)."""
+    """Status of an evaluated criterion."""
 
     PASS = "pass"
     WARN = "warn"
@@ -27,7 +27,7 @@ class RequirementStatus(str, Enum):
 
 
 class CompatibilityLevel(str, Enum):
-    """Niveau global de compatibilité Web déduit de la matrice."""
+    """Overall Web compatibility level derived from the matrix."""
 
     FULL = "full"
     PARTIAL = "partial"
@@ -36,7 +36,7 @@ class CompatibilityLevel(str, Enum):
 
 @dataclass(frozen=True)
 class RequirementCheck:
-    """Résultat unitaire d'une case de la matrice de compatibilité Web."""
+    """Single check result from the Web compatibility matrix."""
 
     key: str
     label: str
@@ -50,7 +50,7 @@ class RequirementCheck:
 
 @dataclass(frozen=True)
 class CompatibilityMatrixReport:
-    """Bilan complet des critères Web évalués sur une vidéo."""
+    """Complete Web criteria evaluation report for a video."""
 
     checks: tuple[RequirementCheck, ...]
 
@@ -104,7 +104,7 @@ class CompatibilityMatrixReport:
 
 
 class WebCompatibilityEvaluator:
-    """Évalue un MediaProfile face aux critères WebCompatibilityCriteria."""
+    """Evaluate a MediaProfile against WebCompatibilityCriteria."""
 
     def __init__(
         self,
@@ -121,7 +121,7 @@ class WebCompatibilityEvaluator:
         audio_streams: tuple[AudioStreamInfo, ...],
         preferred_lang: str | None,
     ) -> AudioStreamInfo | None:
-        """Sélectionne la piste audio cible selon --lang, sinon piste default ou première piste."""
+        """Select target audio track by --lang, otherwise default or first track."""
         if not audio_streams:
             return None
         if preferred_lang:
@@ -172,7 +172,7 @@ class WebCompatibilityEvaluator:
         profile: MediaProfile,
         source_path: Path | None = None,
     ) -> CompatibilityMatrixReport:
-        """Produit la matrice complète de compatibilité Web avec niveau de succès."""
+        """Produce the full Web compatibility matrix with pass score."""
         checks: list[RequirementCheck] = []
         checks.extend(self._evaluate_container(profile, source_path))
         checks.extend(self._evaluate_video(profile))

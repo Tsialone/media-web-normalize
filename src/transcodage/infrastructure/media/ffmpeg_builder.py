@@ -28,14 +28,14 @@ _GPU_ENCODER_CANDIDATES = (
 
 
 class FFmpegCommandBuilder:
-    """Construit des commandes FFmpeg déterministes (CPU libx264 ou GPU matériel)."""
+    """Build deterministic FFmpeg commands (CPU libx264 or hardware GPU)."""
 
     def __init__(self, config: PipelineConfig) -> None:
         self._config = config
 
     @staticmethod
     def _probe_encoder(runner: CommandRunner, encoder: str, timeout_seconds: int = 10) -> bool:
-        """Teste rapidement si un encodeur matériel H.264 est utilisable sur l'hôte."""
+        """Quickly probe whether an H.264 hardware encoder is usable on the host."""
         result = runner.run_ffmpeg(
             [
                 "-hide_banner",
@@ -58,7 +58,7 @@ class FFmpegCommandBuilder:
         return result.returncode == 0
 
     def resolve_video_encoder(self, runner: CommandRunner) -> str:
-        """Sélectionne l'encodeur vidéo (libx264 ou GPU) selon processing_device."""
+        """Select video encoder (libx264 or GPU) based on processing_device."""
         device = self._config.processing_device.lower()
         if device == "cpu":
             return "libx264"
@@ -99,7 +99,7 @@ class FFmpegCommandBuilder:
         return num / den
 
     def compute_target_dimensions(self, profile: MediaProfile) -> tuple[int, int]:
-        """Calcule les dimensions paires finales <= 1080p sans upscale."""
+        """Compute final even dimensions <= 1080p without upscaling."""
         v = profile.video
         norm_rot = abs(v.rotation) % 360
         eff_w, eff_h = (v.height, v.width) if norm_rot in (90, 270) else (v.width, v.height)
@@ -119,7 +119,7 @@ class FFmpegCommandBuilder:
         return out_w, out_h
 
     def compute_target_fps(self, profile: MediaProfile) -> float:
-        """Retourne la cadence cible plafonnée à max_fps."""
+        """Return target frame rate capped at max_fps."""
         max_fps = self._config.web_criteria.max_fps
         source_fps = profile.video.fps if profile.video.fps > 0 else max_fps
         return min(source_fps, max_fps)
@@ -157,7 +157,7 @@ class FFmpegCommandBuilder:
         if needs_scale:
             stages.append(f"scale={target_w}:{target_h}:flags=lanczos")
 
-        # Downscale AVANT tone-mapping HDR -> SDR pour économiser CPU et RAM
+        # Downscale BEFORE HDR -> SDR tone-mapping to save CPU and RAM
         if VideoTransform.HDR_TONEMAP_TO_SDR in transforms:
             stages.extend(
                 [
@@ -177,7 +177,7 @@ class FFmpegCommandBuilder:
         if VideoTransform.SQUARE_SAR in transforms or needs_scale:
             stages.append("setsar=1")
 
-        # Toujours imposer le filtre fps= lors d'un ré-encodage vidéo pour garantir un CFR strict
+        # Always apply the fps= filter on video re-encoding to guarantee strict CFR
         stages.append(f"fps=fps={self._format_fps(target_fps)}")
 
         stages.append("setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
@@ -281,7 +281,7 @@ class FFmpegCommandBuilder:
         video_encoder: str = "libx264",
         apply_faststart: bool | None = None,
     ) -> list[str]:
-        """Génère la liste d'arguments FFmpeg pour exécuter NormalizationPlan."""
+        """Generate the FFmpeg argument list to execute NormalizationPlan."""
         if plan.action in {NormalizationAction.REJECT, NormalizationAction.COPY_AS_IS}:
             raise ValueError(f"FFmpeg command is not applicable for action {plan.action.value}")
 
@@ -375,7 +375,7 @@ class FFmpegCommandBuilder:
         concat_list_path: Path,
         output_path: Path,
     ) -> list[str]:
-        """Génère la commande FFmpeg de concaténation sans ré-encodage avec faststart."""
+        """Generate FFmpeg command for stream-copy concatenation with faststart."""
         return [
             "-hide_banner",
             "-v",
