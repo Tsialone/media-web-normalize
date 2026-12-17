@@ -181,12 +181,23 @@ cython_debug/
 .cursorindexingignore
 # video
 ./storage/*
-/storage/inputs
-/storage/segments
-/storage/outputs
-*.mp4
+!storage/inputs/
+storage/inputs/*
+!storage/inputs/.gitkeep
 
-/storage/files
+!storage/outputs/
+storage/outputs/*
+!storage/outputs/.gitkeep
+
+!storage/segments/
+storage/segments/*
+!storage/segments/.gitkeep
+
+!storage/logs/
+storage/logs/*
+!storage/logs/.gitkeep
+
+*.mp4
 *.db
 storage/transcodage.db
 storage/transcodage.db-shm
